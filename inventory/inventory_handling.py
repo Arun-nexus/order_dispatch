@@ -13,9 +13,13 @@ class inventory_manager(mongodbclient):
                  model_no=None, supplier_address=None, serial_numbers=None, product_type=None,
                  warranty_until=None, reason="",
                  parent_product_name="", part_category=None, hologram_numbers=None,
-                 created_by=None, invoice_no="", serial_lots=None):
+                 created_by=None, invoice_no="", serial_lots=None, merge_target_id=None):
 
         super().__init__()
+
+        # "Add Existing Product": _id of the exact lot the user picked in the UI.
+        # When set, add_or_merge() adds into THAT lot (and fails if it is gone).
+        self.merge_target_id = merge_target_id
 
         self.serial_lots = list(serial_lots or [])
         self.taken_lots = {}
@@ -178,8 +182,9 @@ class inventory_manager(mongodbclient):
     def add_or_merge(self, collection_name):
         """
         Used by the "Add Existing Product" restock flow. If an entry already
-        exists for this exact product_name + product_id + model_no +
-        product_type, the new serial numbers are appended to it and its
+        exists for this exact product_name + model_no + product_type (both
+        name and model must match exactly, product_id is NOT used), or the
+        user picked a specific lot (merge_target_id), the new serial numbers are appended to it and its
         quantity is increased — instead of creating a second, separate
         document for the same product (which used to make the table/eye-view
         ambiguous about which lot's quantity/serials belong to which row).
@@ -201,20 +206,26 @@ class inventory_manager(mongodbclient):
         allowed to reuse a serial number already on file under the same lot.
         """
         try:
+            # A lot is merged into ONLY when product_name AND model_no are both exactly
+            # the same (and the type). A different name with the same model, or the same
+            # name with a different model, always stays a separate entry.
+            # model_no None / "" both mean "no model".
             target_key = {
-                "product_id": self.product_id,
-                "model_no": self.model_no,
+                "product_name": self.product_name,
+                "model_no": self.model_no if self.model_no else {"$in": [None, ""]},
                 "product_type": self.product_type,
             }
+            if self.product_type == "product":
+                target_key["product_type"] = {"$in": [None, "", "product"]}
 
             duplicates = []
             for serial in list(self.serial_numbers):
                 owners = self.get_data(collection_name=collection_name, query={"serial_numbers": serial})
                 for owner in owners:
                     same_lot = (
-                        owner.get("product_id") == target_key["product_id"]
-                        and owner.get("model_no") == target_key["model_no"]
-                        and owner.get("product_type") == target_key["product_type"]
+                        (owner.get("product_name") or "") == (self.product_name or "")
+                        and (owner.get("model_no") or "") == (self.model_no or "")
+                        and (owner.get("product_type") or "product") == (self.product_type or "product")
                     )
                     if same_lot:
                         # duplicate-serial guard only ever applies to
@@ -240,7 +251,13 @@ class inventory_manager(mongodbclient):
             if duplicates:
                 raise Exception(f"serial number(s) already exist on this product: {', '.join(duplicates)}")
 
-            existing = self.get_data(collection_name=collection_name, query=target_key)
+            if self.merge_target_id:
+                existing = self.get_data(collection_name=collection_name,
+                                         query={"_id": ObjectId(str(self.merge_target_id))})
+                if not existing:
+                    raise Exception("selected existing product was not found, refresh and try again")
+            else:
+                existing = self.get_data(collection_name=collection_name, query=target_key)
             if existing:
                 entry = existing[0]
                 current_serials = entry.get("serial_numbers") or []
