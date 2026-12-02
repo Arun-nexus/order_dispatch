@@ -1282,6 +1282,63 @@ function openExportTypeMenu(anchorBtn) {
   }, 0);
 }
 
+// Spare / Service parts detailed export: S.no | Product | Spare Parts | Qty | Hologram Number
+// (yellow header, bordered table). One row per hologram number; S.no / Product / Spare Parts / Qty
+// are merged across the hologram rows of the same part entry. Saved as an Excel-readable .xls (HTML table)
+// because plain CSV cannot carry the yellow header / borders.
+async function exportPartsDetailedXls(rows) {
+  const fullRows = await Promise.all(sortForExport(rows).map(fetchProductDetail));
+  const header = ['S.no', 'Product', 'Spare Parts', 'Qty', 'Hologram Number'];
+  // same Product + same Spare Part (several lots) -> ONE entry: qty added up, hologram numbers joined
+  const key = v => String(v || '').trim().toLowerCase();
+  const entries = [];
+  fullRows.forEach(p => {
+    const product = p.parent_product_name || '', part = p.product_name || '';
+    const holograms = hologramNumbersOf(p).map(h => String(h ?? '').trim()).filter(Boolean);
+    let e = entries.find(x => key(x.product) === key(product) && key(x.part) === key(part));
+    if (!e) { e = { product, part, qty: 0, holograms: [] }; entries.push(e); }
+    e.qty += Number(ivQty(p)) || 0;
+    e.holograms.push(...holograms);
+  });
+  // keep every product's parts together (same Product name = one merged cell)
+  entries.sort((x, y) => key(x.product).localeCompare(key(y.product)) || key(x.part).localeCompare(key(y.part)));
+  entries.forEach((e, i) => { e.sno = i + 1; e.rows = Math.max(1, e.holograms.length); });
+  // rows covered by each product block
+  const productSpan = {};
+  entries.forEach(e => { productSpan[key(e.product)] = (productSpan[key(e.product)] || 0) + e.rows; });
+
+  // flat rows for the A4 print twin (values repeated so every line is self-contained)
+  const flat = [];
+  entries.forEach(e => (e.holograms.length ? e.holograms : ['']).forEach(h => flat.push([e.sno, e.product, e.part, e.qty, h])));
+  const fileBase = exportCategory === 'service_parts' ? 'service_parts_detailed' : 'spare_parts_detailed';
+  if (a4Intercept(header, flat, `${fileBase}.xls`)) return;
+
+  const border = 'border:1px solid #000;padding:4px 8px;';
+  const th = header.map(h => `<th style="${border}background:#FFFF00;font-weight:bold;text-align:left;">${escapeHtmlInv(h)}</th>`).join('');
+  const shownProduct = new Set();
+  const body = entries.map(e => {
+    const hs = e.holograms.length ? e.holograms : [''];
+    const span = hs.length;
+    const first = !shownProduct.has(key(e.product));
+    shownProduct.add(key(e.product));
+    return hs.map((h, i) => `<tr>` + (i === 0
+      ? `<td rowspan="${span}" style="${border}vertical-align:top;">${e.sno}</td>` +
+        (first ? `<td rowspan="${productSpan[key(e.product)]}" style="${border}vertical-align:top;">${escapeHtmlInv(e.product)}</td>` : '') +
+        `<td rowspan="${span}" style="${border}vertical-align:top;">${escapeHtmlInv(e.part)}</td>` +
+        `<td rowspan="${span}" style="${border}vertical-align:top;">${e.qty}</td>`
+      : '') +
+      `<td style="${border}mso-number-format:'\\@';">${escapeHtmlInv(h)}</td></tr>`).join('');
+  }).join('');
+
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">` +
+    `<head><meta charset="UTF-8"></head><body><table style="border-collapse:collapse;"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></body></html>`;
+  const blob = new Blob(['\ufeff', html], { type: 'application/vnd.ms-excel' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${fileBase}.xls`;
+  a.click();
+}
+
 function exportInventoryCSV() {
   openExportWizard({
     title: `Export Inventory — ${exportCategoryLabel()}`,
@@ -1290,6 +1347,9 @@ function exportInventoryCSV() {
     dateLabel: 'Purchase Date',
     getRows: exportRowsForCategory,
     onConfirm: async (rows) => {
+      if (exportCategory === 'spare_parts' || exportCategory === 'service_parts') {
+        return exportPartsDetailedXls(rows);
+      }
       const fullRows = await Promise.all(sortForExport(rows).map(fetchProductDetail));
       const header = fullRows.map(exportColumnHeading);
       const columns = fullRows.map(p => (p.serial_numbers && p.serial_numbers.length)
