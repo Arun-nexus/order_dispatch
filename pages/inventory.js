@@ -1282,52 +1282,58 @@ function openExportTypeMenu(anchorBtn) {
   }, 0);
 }
 
-// Spare / Service parts detailed export: S.no | Product | Spare Parts | Qty | Hologram Number
-// (yellow header, bordered table). One row per hologram number; S.no / Product / Spare Parts / Qty
-// are merged across the hologram rows of the same part entry. Saved as an Excel-readable .xls (HTML table)
-// because plain CSV cannot carry the yellow header / borders.
-async function exportPartsDetailedXls(rows) {
+// Detailed export in the yellow-header / bordered / merged-cell sheet format.
+//   Spare / Service parts : S.no | Product | Spare Parts | Qty | Hologram Number
+//   Product / Accessories : S.no | Product | Model No   | Qty | Serial Number
+// One row per hologram / serial number. Same Product name = ONE merged cell; same Product + same
+// Spare Part (or Model No) across several lots = one entry (qty added up, numbers joined).
+// Saved as an Excel-readable .xls (HTML table) because plain CSV cannot carry header colour / borders.
+async function exportSheetDetailedXls(rows) {
+  const isPart = exportCategory === 'spare_parts' || exportCategory === 'service_parts';
+  const header = isPart
+    ? ['S.no', 'Product', 'Spare Parts', 'Qty', 'Hologram Number']
+    : ['S.no', 'Product', 'Model No', 'Qty', 'Serial Number'];
   const fullRows = await Promise.all(sortForExport(rows).map(fetchProductDetail));
-  const header = ['S.no', 'Product', 'Spare Parts', 'Qty', 'Hologram Number'];
-  // same Product + same Spare Part (several lots) -> ONE entry: qty added up, hologram numbers joined
   const key = v => String(v || '').trim().toLowerCase();
   const entries = [];
   fullRows.forEach(p => {
-    const product = p.parent_product_name || '', part = p.product_name || '';
-    const holograms = hologramNumbersOf(p).map(h => String(h ?? '').trim()).filter(Boolean);
-    let e = entries.find(x => key(x.product) === key(product) && key(x.part) === key(part));
-    if (!e) { e = { product, part, qty: 0, holograms: [] }; entries.push(e); }
+    const product = isPart ? (p.parent_product_name || '') : (p.product_name || '');
+    const second = isPart ? (p.product_name || '') : (p.model_no || '');
+    const units = (isPart ? hologramNumbersOf(p) : (p.serial_numbers || []))
+      .map(h => String(h ?? '').trim()).filter(Boolean);
+    let e = entries.find(x => key(x.product) === key(product) && key(x.second) === key(second));
+    if (!e) { e = { product, second, qty: 0, units: [] }; entries.push(e); }
     e.qty += Number(ivQty(p)) || 0;
-    e.holograms.push(...holograms);
+    e.units.push(...units);
   });
-  // keep every product's parts together (same Product name = one merged cell)
-  entries.sort((x, y) => key(x.product).localeCompare(key(y.product)) || key(x.part).localeCompare(key(y.part)));
-  entries.forEach((e, i) => { e.sno = i + 1; e.rows = Math.max(1, e.holograms.length); });
-  // rows covered by each product block
+  entries.sort((x, y) => key(x.product).localeCompare(key(y.product)) || key(x.second).localeCompare(key(y.second)));
+  entries.forEach((e, i) => { e.sno = i + 1; e.rows = Math.max(1, e.units.length); });
   const productSpan = {};
   entries.forEach(e => { productSpan[key(e.product)] = (productSpan[key(e.product)] || 0) + e.rows; });
 
+  const fileBase = { spare_parts: 'spare_parts_detailed', service_parts: 'service_parts_detailed',
+    product: 'products_detailed', accessories: 'accessories_detailed' }[exportCategory] || 'inventory_detailed';
+
   // flat rows for the A4 print twin (values repeated so every line is self-contained)
   const flat = [];
-  entries.forEach(e => (e.holograms.length ? e.holograms : ['']).forEach(h => flat.push([e.sno, e.product, e.part, e.qty, h])));
-  const fileBase = exportCategory === 'service_parts' ? 'service_parts_detailed' : 'spare_parts_detailed';
+  entries.forEach(e => (e.units.length ? e.units : ['']).forEach(u => flat.push([e.sno, e.product, e.second, e.qty, u])));
   if (a4Intercept(header, flat, `${fileBase}.xls`)) return;
 
   const border = 'border:1px solid #000;padding:4px 8px;';
   const th = header.map(h => `<th style="${border}background:#FFFF00;font-weight:bold;text-align:left;">${escapeHtmlInv(h)}</th>`).join('');
   const shownProduct = new Set();
   const body = entries.map(e => {
-    const hs = e.holograms.length ? e.holograms : [''];
-    const span = hs.length;
+    const us = e.units.length ? e.units : [''];
+    const span = us.length;
     const first = !shownProduct.has(key(e.product));
     shownProduct.add(key(e.product));
-    return hs.map((h, i) => `<tr>` + (i === 0
+    return us.map((u, i) => `<tr>` + (i === 0
       ? `<td rowspan="${span}" style="${border}vertical-align:top;">${e.sno}</td>` +
         (first ? `<td rowspan="${productSpan[key(e.product)]}" style="${border}vertical-align:top;">${escapeHtmlInv(e.product)}</td>` : '') +
-        `<td rowspan="${span}" style="${border}vertical-align:top;">${escapeHtmlInv(e.part)}</td>` +
+        `<td rowspan="${span}" style="${border}vertical-align:top;">${escapeHtmlInv(e.second)}</td>` +
         `<td rowspan="${span}" style="${border}vertical-align:top;">${e.qty}</td>`
       : '') +
-      `<td style="${border}mso-number-format:'\\@';">${escapeHtmlInv(h)}</td></tr>`).join('');
+      `<td style="${border}mso-number-format:'\\@';">${escapeHtmlInv(u)}</td></tr>`).join('');
   }).join('');
 
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">` +
@@ -1347,8 +1353,8 @@ function exportInventoryCSV() {
     dateLabel: 'Purchase Date',
     getRows: exportRowsForCategory,
     onConfirm: async (rows) => {
-      if (exportCategory === 'spare_parts' || exportCategory === 'service_parts') {
-        return exportPartsDetailedXls(rows);
+      if (['spare_parts', 'service_parts', 'product', 'accessories'].includes(exportCategory)) {
+        return exportSheetDetailedXls(rows);
       }
       const fullRows = await Promise.all(sortForExport(rows).map(fetchProductDetail));
       const header = fullRows.map(exportColumnHeading);
