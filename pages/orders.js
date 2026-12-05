@@ -401,6 +401,9 @@ function openEditOrderModal(o) {
           ${PAYMENT_MODES.filter(m => m.value !== 'Partial' || o.payment_mode === 'Partial')
       .map(m => `<option value="${m.value}" ${m.value === o.payment_mode ? 'selected' : ''}>${m.label}</option>`).join('')}
         </select>
+        <label style="font-size:12px;color:var(--text-muted);margin-bottom:-6px;">Order Remarks</label>
+        <textarea name="order_remarks" class="edit-order-remarks" placeholder="Remarks for this order (optional)" rows="2"
+          style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;resize:vertical;">${escapeHtml(o.order_remarks ?? '')}</textarea>
         <textarea name="remark" class="edit-remark" placeholder="Remark for this edit (required)" rows="2" required
           style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;resize:vertical;"></textarea>
       </div>
@@ -541,6 +544,7 @@ function openEditOrderModal(o) {
       gst_number: fd.get('gst_number'),
       discount: Number(fd.get('discount') || 0),
       payment_mode: fd.get('payment_mode'),
+      order_remarks: (fd.get('order_remarks') || '').trim(),
       remark
     };
 
@@ -1181,6 +1185,7 @@ const wiz = {
   discount: 0,
   warrantyYears: 1,
   warrantyCharge: 0,
+  remarks: '',          // free-text order remarks (below the order details in the Payment step)
   serialChoices: {}     // rowKey (product_id||product_name||model_no) -> [serial1, serial2, ...] one per unit, in order
 };
 
@@ -1205,6 +1210,7 @@ function resetWizard() {
   wiz.discount = 0;
   wiz.warrantyYears = 1;
   wiz.warrantyCharge = 0;
+  wiz.remarks = '';
   wiz.serialChoices = {};
 }
 
@@ -1656,6 +1662,9 @@ function renderPaymentStep() {
     <div style = "padding-left:8px" ><small><p>Discount<p><small></div>
     <input id="discountInput" type="number" min="0" placeholder="Discount (₹)" value="0" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;margin:10px 0;">
     <div id="grandTotalBox" style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;"></div>
+    <label style="font-size:13px;color:var(--text-muted);">Remarks</label>
+    <textarea id="orderRemarks" rows="3" placeholder="Remarks for this order (optional)"
+      style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;margin:4px 0 10px;resize:vertical;">${escapeHtml(wiz.remarks || '')}</textarea>
     <div style="display:flex;justify-content:space-between;margin-top:10px;">
       <button type="button" id="backBtn4" style="padding:10px 16px;border-radius:8px;border:none;background:var(--border);cursor:pointer;">Back</button>
       <button type="button" id="placeOrderBtn" style="padding:10px 16px;border-radius:8px;border:none;background:var(--success-dark);color:#fff;cursor:pointer;">Place Order</button>
@@ -1699,6 +1708,7 @@ function renderPaymentStep() {
     cartItems[Number(inp.dataset.idx)].tax_rate = Math.max(0, Number(inp.value) || 0);
   }));
   discountInput.addEventListener('input', e => { wiz.discount = Number(e.target.value) || 0; refreshGrandTotal(); });
+  document.getElementById('orderRemarks').addEventListener('input', e => { wiz.remarks = e.target.value; });
 
   document.querySelectorAll('[name="warrantyChoice"]').forEach(r => r.addEventListener('change', () => {
     if (r.value === 'extend' && r.checked) {
@@ -1879,7 +1889,8 @@ async function finalizeSubmitOrder() {
     reference: wiz.reference || '',
     discount: wiz.discount || 0,
     warranty_years: wiz.warrantyYears || 1,
-    warranty_charge: wiz.warrantyYears > 1 ? (wiz.warrantyCharge || 0) : 0
+    warranty_charge: wiz.warrantyYears > 1 ? (wiz.warrantyCharge || 0) : 0,
+    remarks: (wiz.remarks || '').trim()
   };
 
   try {
