@@ -205,6 +205,7 @@ class CreateOrderRequest(BaseModel):
     warranty_years: int = 1       
     warranty_charge: float = 0    
     reference: str = ""           
+    remarks: str = ""
 
 
 class CustomerRequest(BaseModel):
@@ -1349,8 +1350,12 @@ def create_order(request: CreateOrderRequest, user: dict = Depends(require_role(
             warranty_years=request.warranty_years,
             warranty_charge=request.warranty_charge
         )
+        extra_vals = {"reference": reference}
+        order_remarks = (request.remarks or "").strip()[:1000]
+        if order_remarks:
+            extra_vals["order_remarks"] = order_remarks
         order_manager().update(collection_name=ORDERS_COLLECTION, query={"order_id": order_id},
-                               update_values={"reference": reference})
+                               update_values=extra_vals)
         return {"message": "order created successfully", "order_id": order_id}
 
     except HTTPException:

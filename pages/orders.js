@@ -230,6 +230,7 @@ function dispatchFormDefaults(o, withSerials) {
     courier: mode.includes('courier') ? 'Yes' + docket : '',
     others: mode && !/hand|porter|courier/.test(mode) ? (d.mode_of_delivery + docket) : '',
     recv: fmtDateTime(o.created_at || o.order_date),
+    remarks: o.order_remarks || '',
     serials: withSerials ? serials : ''
   };
 }

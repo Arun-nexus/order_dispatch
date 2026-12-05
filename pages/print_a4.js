@@ -120,8 +120,8 @@ const A4Print = (() => {
 
   const MM = 0.315;                       // Excel pt -> mm : base form fits one A4 page
   const ROW_PT = {
-    2: 30, 3: 30, 4: 30, 5: 170.25, 6: 45, 7: 20.1, 8: 20.1, 9: 20.1, 10: 30, 11: 30,
-    12: 20.1, 13: 20.1, 14: 20.1, 15: 20.1, 16: 30, 17: 30.6, 18: 110.1, 19: 30, 20: 30, 21: 20.1, 22: 20.1, 23: 20.1, 24: 60
+    2: 30, 3: 30, 4: 30, 5: 125.25, 6: 45, 7: 20.1, 8: 20.1, 9: 20.1, 10: 30, 11: 30,
+    12: 20.1, 13: 20.1, 14: 20.1, 15: 20.1, 16: 30, 17: 30.6, 18: 110.1, 19: 30, 20: 30, 21: 20.1, 22: 20.1, 23: 20.1, 24: 60, 25: 45
   };
 
   const FORM_CSS = `
@@ -166,9 +166,10 @@ const A4Print = (() => {
     return `<div class="odf-sheet"><table>
       <colgroup><col style="width:11mm"><col style="width:36.6mm"><col style="width:36.6mm"><col style="width:36.6mm"><col style="width:36.6mm"><col style="width:36.6mm"></colgroup>
       ${tr(2, td(1, 3, lv('Invoice No.', 'inv', 'ttl')) + td(1, 2, lv('REF:', 'ref')) + td(1, 1, lv('Date:', 'date')))}
-      ${tr(3, td(8, 1, vert('ACCOUNTS DEPARTMENT'), 'a') + td(1, 1, lab('PARTY NAME :- ')) + td(1, 4, val('party')), true)}
+      ${tr(3, td(9, 1, vert('ACCOUNTS DEPARTMENT'), 'a') + td(1, 1, lab('PARTY NAME :- ')) + td(1, 4, val('party')), true)}
       ${tr(4, td(1, 1, lab('ADDRESS :- ')) + td(1, 4, val('address')))}
       ${tr(5, td(1, 1, lab('ORDER DETAILS :-')) + td(1, 4, val('details'), 't'))}
+      ${tr(25, td(1, 1, lab('REMARKS :-')) + td(1, 4, val('remarks'), 't'))}
       ${tr(6, td(1, 1, lab('MODE OF DISPATCH')) + td(1, 1, lv('BY HAND - NA', 'hand'), 't') + td(1, 1, lv('BY PORTER -', 'porter'), 't') + td(1, 1, lv('BY COURIER', 'courier'), 't') + td(1, 1, lv('OTHERS -', 'others'), 't'))}
       ${tr(7, td(3, 1, lab('ACCOUNTS APPROVAL  - ')) + td(1, 2, lv('Approved-', 'appr'), 't') + td(3, 1, lv('TIME IN - ', 'ain'), 't') + td(3, 1, lv('TIME OUT - ', 'aout'), 't'))}
       ${tr(8, td(1, 2, lv('Hold-', 'hold'), 't'))}
