@@ -1,3 +1,4 @@
+const ocUnits = i => (i.serial_numbers && i.serial_numbers.length ? i.serial_numbers : (i.hologram_numbers || []));
 const doState = { orders: [], products: [] };
 
 function esc(s) {
@@ -297,7 +298,7 @@ function ocvFiltered() {
     if (f.to && ocvDay(o) > f.to) return false;
     if (q) {
       const hay = [o.order_id, o.customer?.company_name, o.customer?.gst_number,
-      ...(o.items || []).map(i => `${i.product_name} ${i.product_id || ''} ${i.model_no || ''} ${ocvIdent(i)} ${(i.serial_numbers || []).join(' ')}`)].join(' ').toLowerCase();
+      ...(o.items || []).map(i => `${i.product_name} ${i.product_id || ''} ${i.model_no || ''} ${ocvIdent(i)} ${ocUnits(i).join(' ')}`)].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -310,7 +311,7 @@ function ocvRowsHtml(list) {
     const items = (o.items || []).map(i => `
       <div class="oc-line"><b>${esc(i.product_name)}</b> × ${esc(i.quantity ?? 0)}${i.price ? ` — ₹${esc(i.price)}` : ''}
         ${ocvIdent(i) ? `<span class="oc-sub">${esc(ocvIdent(i))}</span>` : ''}
-        ${(i.serial_numbers || []).length ? `<span class="oc-sub">Serial: ${esc(i.serial_numbers.join(', '))}</span>` : ''}</div>`).join('') || '—';
+        ${ocUnits(i).length ? `<span class="oc-sub">${i.hologram_numbers && i.hologram_numbers.length && !(i.serial_numbers && i.serial_numbers.length) ? 'Hologram' : 'Serial'}: ${esc(ocUnits(i).join(', '))}</span>` : ''}</div>`).join('') || '—';
     return `<tr data-id="${esc(o.order_id)}">
       <td>${esc((o.order_id || '').slice(0, 8))}${o._isRequest ? `<span class="oc-sub">${o._reqKind === 'convert' ? 'Request (demo → order)' : 'Request'}</span>` : ''}</td>
       <td><b>${esc(o.customer?.company_name || '-')}</b>${o.customer?.gst_number ? `<span class="oc-sub">GST: ${esc(o.customer.gst_number)}</span>` : ''}</td>
@@ -345,7 +346,7 @@ function ocvExport(list, base) {
     'Docket No.', 'Invoice No.', 'Invoice Date', 'Mode of Delivery'];
   const rows = list.map(o => [
     o._isRequest ? 'Request' : 'Order', o.order_id, o.customer?.company_name || '', o.customer?.company_address || '', o.customer?.gst_number || '',
-    (o.items || []).map(i => `${i.product_name} x ${i.quantity ?? 0}${i.price ? ' @ ' + i.price : ''}${ocvIdent(i) ? ' - ' + ocvIdent(i) : ''}${(i.serial_numbers || []).length ? ' - ' + i.serial_numbers.join('/') : ''}`).join(' | '),
+    (o.items || []).map(i => `${i.product_name} x ${i.quantity ?? 0}${i.price ? ' @ ' + i.price : ''}${ocvIdent(i) ? ' - ' + ocvIdent(i) : ''}${ocUnits(i).length ? ' - ' + ocUnits(i).join('/') : ''}`).join(' | '),
     o.payment_mode || '', o.payment_mode && o.payment_mode !== '-' ? paymentDetailsLabel(o) : '',
     o.subtotal ?? '', o.tax_total ?? '', o.discount ?? '', o.total_mrp ?? 0,
     (o.order_date || '').slice(0, 10), statusLabel(o.status, o), o.status === 'request_rejected' ? (o.reason || '') : '',
@@ -438,7 +439,7 @@ function wireHeaderButtons() {
       const filtered = doState.orders.filter(o =>
         (o.order_id || '').toLowerCase().includes(term) ||
         (o.items || []).some(it => (it.product_name || '').toLowerCase().includes(term)) ||
-        (o.items || []).some(it => (it.serial_numbers || []).some(sn => (sn || '').toLowerCase().includes(term))) ||
+        (o.items || []).some(it => ocUnits(it).some(sn => (sn || '').toLowerCase().includes(term))) ||
         (o.customer?.company_name || '').toLowerCase().includes(term)
       );
       doPage = 1;
@@ -489,7 +490,7 @@ function openViewOrderModal(o) {
   const itemsRows = items.length
     ? items.map(it => `<tr>
         <td>${esc(it.product_name)}</td>
-        <td>${esc((it.serial_numbers || []).join(', ')) || '-'}</td>
+        <td>${esc(ocUnits(it).join(', ')) || '-'}</td>
         <td>${it.quantity ?? 0}</td>
         <td>${it.total_boxes ?? '-'}</td>
         <td>₹${it.price ?? 0}</td>

@@ -1,3 +1,4 @@
+const dcUnits = i => (i.serial_numbers && i.serial_numbers.length ? i.serial_numbers : (i.hologram_numbers || []));
 const spState = { allocations: [], products: [], myRequests: [], rows: [], statusFilter: '' };
 
 function esc(s) {
@@ -152,7 +153,7 @@ function filteredRows() {
 }
 
 function itemsLabel(items) {
-  return (items || []).map(i => `${esc(i.product_name)} x${i.quantity}${i.serial_numbers?.length ? ` <small style="color:#94a3b8;">(${esc(i.serial_numbers.join(', '))})</small>` : ''}`).join(', ');
+  return (items || []).map(i => `${esc(i.product_name)} x${i.quantity}${dcUnits(i).length ? ` <small style="color:#94a3b8;">(${esc(dcUnits(i).join(', '))})</small>` : ''}`).join(', ');
 }
 
 function renderTable(rows) {
@@ -383,7 +384,7 @@ function openViewModal(row) {
 
   const itemRows = items.length ? items.map(i => `<tr>
       <td>${esc(i.product_name)}</td>
-      <td>${esc((i.serial_numbers || []).join(', ')) || '-'}</td>
+      <td>${esc(dcUnits(i).join(', ')) || '-'}</td>
       <td>${i.quantity ?? 0}</td>
       <td>${cr ? '₹' + (cr.price ?? 0) : '-'}</td>
     </tr>`).join('') : '<tr><td colspan="4" style="text-align:center;color:#94a3b8;">No items</td></tr>';
@@ -525,7 +526,7 @@ function dcvRowsHtml(list) {
     const items = dcvItems(r).map(i => `
       <div class="dc-line"><b>${esc(i.product_name)}</b> × ${esc(i.quantity)}
         ${dcvIdent(i) ? `<span class="dc-sub">${esc(dcvIdent(i))}</span>` : ''}
-        ${(i.serial_numbers || []).length ? `<span class="dc-sub">Serial: ${esc(i.serial_numbers.join(', '))}</span>` : ''}</div>`).join('') || '—';
+        ${dcUnits(i).length ? `<span class="dc-sub">Serial: ${esc(dcUnits(i).join(', '))}</span>` : ''}</div>`).join('') || '—';
     return `<tr data-key="${esc(r.kind + ':' + r.id)}">
       <td>${esc(creatorLabel(isReq ? d.raised_by : d.allocated_by))}</td>
       <td>${items}</td>
@@ -559,7 +560,7 @@ function dcvExport(list, base) {
   const rows = list.map(r => {
     const d = r.data, isReq = r.kind === 'req', st = rowStatus(r);
     return [isReq ? 'Request' : 'Allocation', r.id, creatorLabel(isReq ? d.raised_by : d.allocated_by),
-    dcvItems(r).map(i => `${i.product_name} x ${i.quantity}${dcvIdent(i) ? ' - ' + dcvIdent(i) : ''}${(i.serial_numbers || []).length ? ' - ' + i.serial_numbers.join('/') : ''}`).join(' | '),
+    dcvItems(r).map(i => `${i.product_name} x ${i.quantity}${dcvIdent(i) ? ' - ' + dcvIdent(i) : ''}${dcUnits(i).length ? ' - ' + dcUnits(i).join('/') : ''}`).join(' | '),
     (isReq ? d.details?.remarks : d.remarks) || '',
     (r.date || '').slice(0, 10), !isReq ? (d.return_due_date || '').slice(0, 10) : '', st.label,
     isReq && d.status === 'rejected' ? (d.reason || '') : '',

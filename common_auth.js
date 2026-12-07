@@ -5,13 +5,13 @@ const AUTH = {
 };
 
 const ROLE_ACCESS = {
-  admin: ['main_dashboard.html', 'qc.html', 'orders.html', 'inventory.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'create_account.html', 'attendance.html', 'work_report.html'],
-  accounts: ['main_dashboard.html', 'orders.html', 'inventory.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'work_report.html'],
-  service_manager: ['service.html', 'inventory.html', 'dispatch.html', 'allocated.html', 'work_report.html'],
+  admin: ['main_dashboard.html', 'qc.html', 'orders.html', 'inventory.html', 'service_parts.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'create_account.html', 'attendance.html', 'work_report.html'],
+  accounts: ['main_dashboard.html', 'orders.html', 'inventory.html', 'service_parts.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'work_report.html'],
+  service_manager: ['service.html', 'inventory.html', 'service_parts.html', 'dispatch.html', 'allocated.html', 'work_report.html'],
   assembly: ['assembly.html', 'inventory.html', 'work_report.html'],
   technician: ['technician.html', 'technician_dashboard.html', 'work_report.html'],
   distributor: ['distributor.html', 'distributor_orders.html', 'distributor_team.html', 'technician.html', 'work_report.html'],
-  inventory_manager: ['inventory.html', 'distributor.html', 'distributor_orders.html', 'assembly.html', 'shipment.html', 'work_report.html'],
+  inventory_manager: ['inventory.html', 'service_parts.html', 'distributor.html', 'distributor_orders.html', 'assembly.html', 'shipment.html', 'work_report.html'],
   qc: ['qc.html'],
 };
 
@@ -31,6 +31,7 @@ const PAGE_CATALOG = [
   { file: 'main_dashboard.html', label: 'Dashboard', icon: 'fa-house' },
   { file: 'orders.html', label: 'Orders', icon: 'fa-cart-shopping' },
   { file: 'inventory.html', label: 'Inventory', icon: 'fa-boxes-stacked' },
+  { file: 'service_parts.html', label: 'Service Parts', icon: 'fa-toolbox' },
   { file: 'shipment.html', label: 'Shipment', icon: 'fa-boxes-packing' },
   { file: 'assembly.html', label: 'Assembly', icon: 'fa-gears' },
   { file: 'service.html', label: 'Service', icon: 'fa-screwdriver-wrench' },
@@ -1786,6 +1787,21 @@ window.addEventListener('load', () => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 })();
 
+(function addServicePartsLink() {
+  const mount = () => {
+    if (typeof getRole !== 'function' || getCustomPages()) return;
+    if (!allowedPages(getRole()).includes('service_parts.html')) return;
+    const ul = document.querySelector('.sidebar ul');
+    if (!ul || ul.querySelector('a[href$="service_parts.html"]')) return;
+    const inPages = location.pathname.includes('/pages/');
+    const li = document.createElement('li');
+    li.innerHTML = `<a href="${inPages ? 'service_parts.html' : 'pages/service_parts.html'}"><i class="fa-solid fa-toolbox"></i><span>Service Parts</span></a>`;
+    const logout = [...ul.querySelectorAll('li')].find(x => x.querySelector('a[onclick*="openLogoutModal"]'));
+    if (logout) ul.insertBefore(li, logout); else ul.appendChild(li);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+
 window.serialSearchWidget = function (mount, onPick) {
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   mount.innerHTML = '<input class="ssw-in" placeholder="Search by serial number (min 3 characters)..." style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box;">' +
@@ -1827,7 +1843,7 @@ window.serialSearchWidget = function (mount, onPick) {
 (function () {
   const KEYS = {
     'main_dashboard.html': 'd', 'technician_dashboard.html': 'd', 'orders.html': 'o', 'distributor_orders.html': 'o',
-    'inventory.html': 'i', 'shipment.html': 's', 'service.html': 'e', 'technician.html': 'e', 'assembly.html': 'a',
+    'inventory.html': 'i', 'service_parts.html': 'v', 'shipment.html': 's', 'service.html': 'e', 'technician.html': 'e', 'assembly.html': 'a',
     'allocated.html': 'l', 'dispatch.html': 'p', 'attendance.html': 't', 'users.html': 'u', 'reports.html': 'r',
     'qc.html': 'q', 'work_report.html': 'w', 'work.html': 'w', 'distributor.html': 'd', 'distributor_team.html': 't',
     'create_account.html': 'n'

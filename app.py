@@ -37,6 +37,9 @@ from contextlib import asynccontextmanager
 import hashlib
 import json
 from html.parser import HTMLParser
+
+from service.service_parts_api import install_service_parts
+
 try:
     from twilio.rest import Client as TwilioClient  
 except ImportError:
@@ -8301,6 +8304,8 @@ def work_status(work_id: str, request: WorkStatusRequest, user: dict = Depends(g
         logging.error("work status could not be updated")
         raise HTTPException(status_code=500, detail="status could not be updated")
 
+
+install_service_parts(app, globals())
 
 app.mount("/css", StaticFiles(directory=os.path.join(BASE_DIR, "css")), name="css")
 app.mount("/images", StaticFiles(directory=os.path.join(BASE_DIR, "images")), name="images")

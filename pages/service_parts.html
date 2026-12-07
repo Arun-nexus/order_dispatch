@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Service Parts | Acer Biomedical</title>
+
+  <link rel="stylesheet" href="../css/accure.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <style>
+    .cards .card.cat-card{cursor:pointer;border:2px solid transparent;transition:border-color .15s,background .15s,transform .15s}
+    .cards .card.cat-card:hover{transform:translateY(-2px)}
+    .cards .card.cat-card.active{border-color:#1665ff;background:#f5f9ff}
+    .cards .card.cat-card.active>i{background:#1665ff;color:#fff}
+    .view-bar{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:18px 0 10px}
+    .view-bar h3{font-size:18px}
+    .view-bar p{font-size:13px;color:#64748b;margin-top:2px}
+    .chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+    .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #e2e8f0;background:#fff;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:600;color:#475569;cursor:pointer;transition:.15s}
+    .chip:hover{border-color:#1665ff;color:#1665ff}
+    .chip.active{background:#1665ff;border-color:#1665ff;color:#fff}
+    .sp-act{border:none;border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+    .sp-act.demo{background:#eef3fb;color:#1665ff}
+    .sp-act.order{background:#dcfce7;color:#15803d}
+    .sp-act.abm{background:#fff4e0;color:#b45309}
+    .sp-act:hover{filter:brightness(.95)}
+    .sp-fld{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+    .sp-fld label{font-size:12px;color:#64748b}
+    .sp-fld input,.sp-fld select,.sp-fld textarea{padding:9px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;font-family:inherit}
+    .sp-note{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;font-size:12px;color:#475569;margin-top:10px}
+    .sp-err{color:#d62828;font-size:12px;margin-top:8px;min-height:16px}
+    .sp-units{max-height:150px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;display:flex;flex-wrap:wrap;gap:6px}
+    .sp-units label{display:inline-flex;align-items:center;gap:5px;background:#f1f5f9;border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer}
+    .sp-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+    .sp-btns button{padding:10px 16px;border:none;border-radius:8px;cursor:pointer;font-weight:600}
+    .sp-cancel{background:#e2e8f0;color:#334155}
+    .sp-go{background:#1665ff;color:#fff}
+    .sp-go:disabled{opacity:.6;cursor:default}
+    @media (prefers-reduced-motion:reduce){.cards .card.cat-card,.chip{transition:none}.cards .card.cat-card:hover{transform:none}}
+  </style>
+  <style id="sidebar-scroll-fix">
+    .sidebar{max-height:100vh;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.6) transparent}
+    .sidebar::-webkit-scrollbar{width:6px}
+    .sidebar::-webkit-scrollbar-track{background:transparent}
+    .sidebar::-webkit-scrollbar-thumb{background:rgba(148,163,184,.55);border-radius:999px}
+  </style>
+</head>
+
+<body>
+  <div class="container">
+
+    <aside class="sidebar">
+      <div class="logo">
+        <img src="../images/comapny_logo-Photoroom.png" alt="Acer Biomedical">
+      </div>
+
+      <ul>
+        <li><a href="../main_dashboard.html"><i class="fa-solid fa-house"></i><span>Dashboard</span></a></li>
+        <li><a href="orders.html"><i class="fa-solid fa-cart-shopping"></i><span>Orders</span></a></li>
+        <li><a href="inventory.html"><i class="fa-solid fa-boxes-stacked"></i><span>Inventory</span></a></li>
+        <li class="active"><a href="service_parts.html"><i class="fa-solid fa-toolbox"></i><span>Service Parts</span></a></li>
+        <li><a href="shipment.html"><i class="fa-solid fa-boxes-packing"></i><span>Shipment</span></a></li>
+        <li><a href="assembly.html"><i class="fa-solid fa-gears"></i><span>Assembly</span></a></li>
+        <li><a href="service.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Service</span></a></li>
+        <li><a href="allocated.html"><i class="fa-solid fa-people-carry-box"></i><span>Allocated</span></a></li>
+        <li><a href="dispatch.html"><i class="fa-solid fa-truck-fast"></i><span>Dispatch</span></a></li>
+        <li><a href="distributor.html"><i class="fa-solid fa-handshake"></i><span>My Demo Units</span></a></li>
+        <li><a href="distributor_orders.html"><i class="fa-solid fa-cart-flatbed"></i><span>My Orders</span></a></li>
+        <li>
+          <a href="#" onclick="openLogoutModal(event)">
+            <i class="fa-solid fa-arrow-right-from-bracket"></i>
+            <span>Logout</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="sidebar-profile">
+        <img src="../images/admin.jpg" alt="User">
+        <div>
+          <h4 id="sidebarUserName">User</h4>
+          <p id="sidebarUserRole">User</p>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <header>
+        <div>
+          <h1>Service Parts</h1>
+          <p>Give service parts and accessories as demo, order, or move them to ABM spare parts</p>
+        </div>
+        <div class="right-header">
+          <div class="search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="spSearch" placeholder="Search part or product..." autocomplete="off">
+          </div>
+          <button id="msgBtn"><i class="fa-regular fa-envelope"></i></button>
+          <button><i class="fa-regular fa-bell"></i></button>
+          <div class="profile">
+            <img src="../images/admin.jpg" alt="User">
+            <div>
+              <h4 id="headerUserName">User</h4>
+              <p id="headerUserRole">User</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <section class="cards" id="spCards">
+        <div class="card cat-card" data-filter="service_parts" tabindex="0">
+          <div><span>Service Parts</span>
+            <h2 id="cardSP">0</h2>
+            <p id="cardSPSub"></p>
+          </div>
+          <i class="fa-solid fa-toolbox"></i>
+        </div>
+        <div class="card cat-card" data-filter="accessories" tabindex="0">
+          <div><span>Accessories</span>
+            <h2 id="cardAcc">0</h2>
+            <p id="cardAccSub"></p>
+          </div>
+          <i class="fa-solid fa-plug"></i>
+        </div>
+        <div class="card cat-card" data-view="orders" tabindex="0">
+          <div><span>Service Orders</span>
+            <h2 id="cardOrders">0</h2>
+            <p id="cardOrdersSub"></p>
+          </div>
+          <i class="fa-solid fa-cart-shopping"></i>
+        </div>
+        <div class="card cat-card" data-view="demos" tabindex="0">
+          <div><span>Service Demo Units</span>
+            <h2 id="cardDemos">0</h2>
+            <p id="cardDemosSub"></p>
+          </div>
+          <i class="fa-solid fa-handshake"></i>
+        </div>
+        <div class="card">
+          <div><span>Total Units</span>
+            <h2 id="cardUnits">0</h2>
+            <p>Available to give out</p>
+          </div>
+          <i class="fa-solid fa-layer-group"></i>
+        </div>
+        <div class="card">
+          <div><span>Low Stock</span>
+            <h2 id="cardLow">0</h2>
+            <p>10 units or fewer</p>
+          </div>
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+      </section>
+
+      <div class="top-actions">
+        <button type="button" id="historyBtn" class="add-product"><i class="fa-solid fa-clock-rotate-left"></i> ABM Transfer History</button>
+        <button type="button" id="invHistoryBtn" class="add-product"><i class="fa-solid fa-chart-line"></i> Inventory History</button>
+        <button type="button" id="exportBtn" class="add-product"><i class="fa-solid fa-file-export"></i> Export</button>
+      </div>
+
+      <section class="view-bar">
+        <div>
+          <h3 id="viewTitle">Service Parts &amp; Accessories</h3>
+          <p id="viewInfo"></p>
+        </div>
+      </section>
+
+      <section class="chips" id="typeChips"></section>
+
+      <div class="table-container">
+        <table>
+          <thead id="mainHead"></thead>
+          <tbody id="mainBody"></tbody>
+        </table>
+      </div>
+
+      <div class="pagination"></div>
+    </main>
+
+  </div>
+
+  <div id="logoutModal" class="logout-modal">
+    <div class="logout-box">
+      <i class="fa-solid fa-arrow-right-from-bracket logout-icon"></i>
+      <h2>Logout?</h2>
+      <p>Are you sure you want to logout from your account?</p>
+      <div class="logout-actions">
+        <button class="cancel-btn" onclick="closeLogoutModal()">Cancel</button>
+        <button class="confirm-btn" onclick="logoutNow()">Logout</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../common_auth.js"></script>
+
+  <div id="spModal" class="modal"
+    style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);justify-content:center;align-items:center;z-index:999;">
+    <div class="modal-content"
+      style="background:#fff;border-radius:16px;padding:26px;width:520px;max-width:96vw;max-height:92vh;overflow-y:auto;"></div>
+  </div>
+
+  <script>
+    function openLogoutModal(e) {
+      e.preventDefault();
+      document.getElementById("logoutModal").classList.add("active");
+    }
+    function closeLogoutModal() {
+      document.getElementById("logoutModal").classList.remove("active");
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+      const role = getRole() || '';
+      const uname = getUsername() || 'User';
+      const label = role.charAt(0).toUpperCase() + role.slice(1).replace(/_/g, ' ');
+      ['sidebarUserName', 'headerUserName'].forEach(id => document.getElementById(id).textContent = uname);
+      ['sidebarUserRole', 'headerUserRole'].forEach(id => document.getElementById(id).textContent = label);
+    });
+  </script>
+  <script src="service_parts.js"></script>
+</body>
+
+</html>

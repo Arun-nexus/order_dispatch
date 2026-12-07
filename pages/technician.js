@@ -775,7 +775,7 @@ async function loadAllocations() {
 function demoItems(a) {
   return (a.items || []).map(it => ({
     name: it.product_name || it.product_id || '-', model: it.model_no || it.model_number || '-',
-    serials: (it.serial_numbers || []).join(', ') || '-', qty: it.quantity || (it.serial_numbers || []).length || 1
+    serials: (it.serial_numbers && it.serial_numbers.length ? it.serial_numbers : (it.hologram_numbers || [])).join(', ') || '-', qty: it.quantity || (it.serial_numbers && it.serial_numbers.length ? it.serial_numbers : (it.hologram_numbers || [])).length || 1
   }));
 }
 
