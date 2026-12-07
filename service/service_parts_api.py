@@ -35,6 +35,7 @@ class PartOrderRequest(BaseModel):
 
 class PartTransferRequest(BaseModel):
     lot_id: str
+    quantity: int = 0
     remarks: str = ""
 
 
@@ -191,17 +192,35 @@ def install_service_parts(app, ns):
                 raise HTTPException(status_code=409, detail="this entry is no longer a service part or accessory")
             now = datetime.now(timezone.utc).isoformat()
             remarks = (request.remarks or "").strip()[:500]
-            col.update_one({"_id": oid}, {
-                "$set": {"product_type": "spare_parts", "previous_product_type": old_type,
-                         "transferred_to_abm_by": user["username"], "transferred_to_abm_at": now},
-                "$unset": {"part_category": ""}})
+            lot_qty = int(lot.get("quantity") or 0)
+            qty = request.quantity or lot_qty
+            if qty < 1 or qty > lot_qty:
+                raise HTTPException(status_code=400, detail=f"quantity must be between 1 and {lot_qty}")
+            moved_fields = {"product_type": "spare_parts", "previous_product_type": old_type,
+                            "transferred_to_abm_by": user["username"], "transferred_to_abm_at": now}
+            if qty == lot_qty:
+                col.update_one({"_id": oid}, {"$set": moved_fields, "$unset": {"part_category": ""}})
+            else:
+                moved = {k: v for k, v in lot.items() if k not in ("_id", "part_category")}
+                moved.update(moved_fields)
+                moved["quantity"] = qty
+                left = {"quantity": lot_qty - qty}
+                for field in ("hologram_numbers", "serial_numbers"):
+                    nums = list(lot.get(field) or [])
+                    if nums:
+                        moved[field] = nums[:qty]
+                        left[field] = nums[qty:]
+                done = col.update_one({"_id": oid, "quantity": lot.get("quantity")}, {"$set": left})
+                if not done.matched_count:
+                    raise HTTPException(status_code=409, detail="stock changed meanwhile, refresh the page")
+                col.insert_one(moved)
             mongodbclient().add(collection_name=TRANSFER_COLLECTION, dictionary={
                 "transfer_id": str(uuid.uuid4()), "lot_id": request.lot_id,
                 "product_name": lot.get("product_name") or "", "parent_product_name": lot.get("parent_product_name") or "",
                 "model_no": lot.get("model_no") or "", "from_type": old_type, "to_type": "spare_parts",
-                "quantity": int(lot.get("quantity") or 0), "remarks": remarks,
+                "quantity": qty, "remaining_in_lot": lot_qty - qty, "remarks": remarks,
                 "transferred_by": user["username"], "transferred_at": now})
-            return {"message": "stock transferred to ABM as spare part"}
+            return {"message": f"{qty} unit(s) transferred to ABM as spare part"}
         except HTTPException:
             raise
         except Exception:

@@ -400,22 +400,35 @@ async function openOrder(p) {
 }
 
 function openTransfer(p) {
+  const kind = spIsAcc(p) ? 'Accessories' : 'Service Parts';
   const c = openModal(`${modalHead('Stock Transfer to ABM', p)}
-    <div class="sp-note">This whole stock entry (${spQty(p)} unit${spQty(p) === 1 ? '' : 's'}) will move out of ${spIsAcc(p) ? 'Accessories' : 'Service Parts'} and become <strong>Spare Parts</strong>. Nothing else changes.</div>
+    <div class="sp-fld"><label>Quantity to transfer * (available: ${spQty(p)})</label>
+      <input id="trQty" type="number" min="1" max="${spQty(p)}" value="${spQty(p)}"></div>
+    <div class="sp-note" id="trNote"></div>
     <div class="sp-fld"><label>Remarks (optional)</label><textarea id="trRemarks" rows="2"></textarea></div>
     <div class="sp-err" id="trErr"></div>
     <div class="sp-btns"><button type="button" class="sp-cancel sp-close">Cancel</button><button type="button" class="sp-go" id="trGo">Transfer</button></div>`);
-  const btn = c.querySelector('#trGo');
+  const q = s => c.querySelector(s);
+  const paint = () => {
+    const n = Number(q('#trQty').value) || 0;
+    const rest = spQty(p) - n;
+    q('#trNote').innerHTML = `<strong>${n}</strong> unit${n === 1 ? '' : 's'} will move out of ${kind} and become <strong>Spare Parts</strong>. ${rest > 0 ? `<strong>${rest}</strong> will stay in ${kind}.` : 'This whole stock entry will move.'}`;
+  };
+  q('#trQty').addEventListener('input', paint);
+  paint();
+  const btn = q('#trGo');
   btn.addEventListener('click', async () => {
+    const qty = Number(q('#trQty').value);
+    if (!Number.isInteger(qty) || qty < 1 || qty > spQty(p)) { q('#trErr').textContent = `Quantity must be between 1 and ${spQty(p)}.`; return; }
     btn.disabled = true;
     btn.textContent = 'Transferring...';
     try {
-      await postJson('/service_parts/transfer_to_abm', { lot_id: p._id, remarks: c.querySelector('#trRemarks').value.trim() });
+      await postJson('/service_parts/transfer_to_abm', { lot_id: p._id, quantity: qty, remarks: q('#trRemarks').value.trim() });
       closeModal();
-      showResponseModal('Transferred', `${p.product_name} is now a spare part.`, true);
+      showResponseModal('Transferred', `${p.product_name} x${qty} is now a spare part.`, true);
       await Promise.all([loadParts(), loadActivity()]);
     } catch (e) {
-      c.querySelector('#trErr').textContent = e.message;
+      q('#trErr').textContent = e.message;
       btn.disabled = false;
       btn.textContent = 'Transfer';
     }

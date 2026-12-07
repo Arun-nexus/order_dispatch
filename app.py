@@ -861,7 +861,7 @@ def set_user_access(username: str, request: AccessUpdateRequest, user: dict = De
         raise HTTPException(status_code=500, detail="access cannot be updated")
 
 
-VALID_PAYMENT_MODES = {"Credit", "Partial", "NetBanking", "UPI", "Cheque", "DemandDraft", "Cash"}
+VALID_PAYMENT_MODES = {"Paid", "Credit", "Partial", "NetBanking", "UPI", "Cheque", "DemandDraft", "Cash"}
 
 
 def _order_grand_total(items: list, discount: float = 0, warranty_charge: float = 0) -> float:
