@@ -250,7 +250,7 @@ function partItem(p, qty, units) {
 async function openDemo(p) {
   const c = openModal(`${modalHead('Give as Demo', p)}
     <div class="sp-fld"><label>Give to *</label>
-      <select id="dmUser"><option value="">Select distributor / technician</option>
+      <select id="dmUser"><option value="">Select sales_person / technician</option>
         ${peopleOptions(spState.distributors, 'Sales')}${peopleOptions(spState.technicians, 'Technician')}</select></div>
     <div class="sp-fld"><label>Quantity *</label><input id="dmQty" type="number" min="1" max="${spQty(p)}" value="1"></div>
     <div class="sp-fld"><label>${spIsAcc(p) ? 'Serial numbers' : 'Hologram numbers'}</label>
@@ -319,8 +319,8 @@ async function openDemo(p) {
 async function openOrder(p) {
   await loadCompanies();
   const c = openModal(`${modalHead('Create Order', p)}
-    <div class="sp-fld"><label>Order for (distributor) *</label>
-      <select id="orUser"><option value="">Select distributor</option>${peopleOptions(spState.distributors, 'Sales')}</select></div>
+    <div class="sp-fld"><label>Order for (sales_person) *</label>
+      <select id="orUser"><option value="">Select sales_person</option>${peopleOptions(spState.distributors, 'Sales')}</select></div>
     <div class="sp-fld"><label>Customer company *</label>
       <select id="orCust"><option value="">Select company</option>
         ${spState.companies.map(x => `<option value="${spEsc(x.customer_id)}">${spEsc(x.company_name)}</option>`).join('')}
@@ -366,7 +366,7 @@ async function openOrder(p) {
     const price = Number(q('#orPrice').value);
     const mode = q('#orPay').value;
     const custSel = q('#orCust').value;
-    if (!recipient) { err.textContent = 'Select the distributor.'; return; }
+    if (!recipient) { err.textContent = 'Select the sales_person.'; return; }
     if (!custSel) { err.textContent = 'Select the customer company.'; return; }
     if (custSel === '__new__' && !q('#orCName').value.trim()) { err.textContent = 'Enter the company name.'; return; }
     if (!Number.isInteger(qty) || qty < 1 || qty > spQty(p)) { err.textContent = `Quantity must be between 1 and ${spQty(p)}.`; return; }
