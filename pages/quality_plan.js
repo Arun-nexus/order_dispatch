@@ -281,7 +281,8 @@
         const w = b.dataset.wd;
         const keys = w === 'all' ? ['a1', 'a2', 'a3'] : [w];
         const body = keys.map(k => section(st, false, k)).join('<br clear="all" style="page-break-before:always">');
-        saveWord(body, `${w === 'all' ? 'Quality Plan' : titles[w]} - ${asm.product_name || ''} ${String(asm.assembly_id || '').slice(0, 8)}`);
+        const day = fmtDate(asm.completed_at || asm.assembly_date || asm.created_at).replace(/\//g, '-');
+        saveWord(body, [asm.model_number, asm.quantity, day, w === 'all' ? 'All' : w.toUpperCase()].filter(Boolean).join('_'));
       }));
     };
 
