@@ -2226,6 +2226,69 @@ def assembly(user: dict = Depends(require_role("inventory_manager", "assembly", 
         raise HTTPException(status_code=500, detail="assembly dataset cannot be fetched")
 
 
+_qc_lock = threading.Lock()
+
+
+def _qc_when(a: dict) -> datetime:
+    v = a.get("completed_at") or a.get("assembly_date") or a.get("created_at")
+    d = v if isinstance(v, datetime) else None
+    if d is None:
+        try:
+            d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        except Exception:
+            d = datetime.now()
+    return d.replace(tzinfo=None)
+
+
+def _qc_fy(d: datetime) -> str:
+    y = d.year if d.month >= 9 else d.year - 1
+    return f"{y % 100:02d}-{(y + 1) % 100:02d}"
+
+
+def _qc_group(a: dict) -> tuple:
+    return ((a.get("product_name") or "").strip(), (a.get("model_number") or "").strip())
+
+
+@app.get("/assembly/qc_report_no/{assembly_id}")
+def assembly_qc_report_no(assembly_id: str, user: dict = Depends(require_role("inventory_manager", "assembly", "admin", "accounts"))):
+    try:
+        with _qc_lock:
+            db = assembly_manager()
+            everything = db.get_data(collection_name=ASSEMBLY_COLLECTION, query={})
+            target = next((a for a in everything if str(a.get("assembly_id")) == assembly_id), None)
+            if not target:
+                raise HTTPException(status_code=404, detail="assembly not found")
+            if target.get("qc_report_no"):
+                return {"qc_report_no": target["qc_report_no"]}
+            key = _qc_group(target)
+            fy = _qc_fy(_qc_when(target))
+            same = [a for a in everything if _qc_group(a) == key]
+            used = [int(a.get("qc_seq") or 0) for a in same if a.get("qc_fy") == fy]
+            nxt = max(used or [0]) + 1
+            pending = sorted(
+                [a for a in same if not a.get("qc_report_no") and _qc_fy(_qc_when(a)) == fy],
+                key=_qc_when,
+            )
+            model = key[1] or "NA"
+            result = ""
+            for a in pending:
+                no = f"QC/{model}/{fy}/{nxt:04d}"
+                db.update(
+                    collection_name=ASSEMBLY_COLLECTION,
+                    query={"assembly_id": a.get("assembly_id")},
+                    update_values={"qc_report_no": no, "qc_seq": nxt, "qc_fy": fy},
+                )
+                if str(a.get("assembly_id")) == assembly_id:
+                    result = no
+                nxt += 1
+            return {"qc_report_no": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.error(f"qc report number failed: {e}")
+        raise HTTPException(status_code=500, detail="qc report number cannot be generated")
+
+
 def _spare_part_parents() -> dict:
     """part_name -> list of parent product name(s) it is stocked under in inventory spare_parts."""
     parents: dict[str, list] = {}

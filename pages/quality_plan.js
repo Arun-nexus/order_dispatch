@@ -43,7 +43,7 @@
     return [{ date: '', sup: '', inv: '', qty: part.quantity }];
   }
 
-  function defaults(asm, inv, ships) {
+  function defaults(asm, inv, ships, qc) {
     const when = asm.completed_at || asm.assembly_date || asm.created_at;
     const a2 = [];
     (asm.parts_used || []).forEach(p => {
@@ -58,7 +58,7 @@
         sup: l.sup || '',
         inv: l.inv || '',
         qty: l.qty ? `${l.qty} Nos` : '',
-        rep: '', coa: '', st: 'OK', disp: 'Accepted', sign: ''
+        rep: qc || '', coa: 'NA', st: 'OK', disp: 'Accepted', sign: ''
       }));
     });
     while (a2.length < MIN_ROWS) a2.push(blank(A2K));
@@ -80,7 +80,7 @@
         lot: o.no,
         mfg: fmtDate(o.dt) || fmtDate(when),
         qty: String(o.n),
-        rep: '', res: 'Pass', status: released ? 'Released' : 'Hold', qc: '', qa: ''
+        rep: qc || '', res: 'Pass', status: released ? 'Released' : 'Hold', qc: '', qa: ''
       }));
     while (a3.length < MIN_ROWS) a3.push(blank(A3K));
     return { a1: A1.map(r => Object.fromEntries(A1K.map((k, i) => [k, r[i]]))), a2, a3 };
@@ -104,6 +104,7 @@
     .qpx-bar .hint{font-size:12px;color:#64748b;flex:1;min-width:220px}
     .qpx-bar button{padding:8px 14px;border:none;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600}
     .qpx-bar .pr{background:#1665ff;color:#fff}.qpx-bar .ad{background:#e0f2fe;color:#075985}.qpx-bar .rs{background:#eef1f6;color:#334155}.qpx-bar .cl{background:#fee2e2;color:#b91c1c}
+    .qpx-bar .wd{background:#dcfce7;color:#166534}
     .qpx-wrap{padding:18px 10px;overflow-x:auto}
     .qpx-wrap .qp{box-shadow:0 4px 24px rgba(0,0,0,.35);padding:8mm;margin-bottom:22px;flex:none}
     .qpx-wrap .qp .v{background:rgba(255,236,150,.28)}
@@ -142,6 +143,18 @@
       <table><colgroup><col style="width:5%"><col style="width:8%"><col style="width:14%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:10%"><col style="width:9%"><col style="width:9%"><col style="width:10%"></colgroup>
       <tr><th>S.N.</th><th>Date</th><th>Product Name / Device Type</th><th>Batch / Lot No.</th><th>Mfg. Date</th><th>Batch Qty Passed (Pcs)</th><th>QC Report No. (QC/FG/YY-YY/XXX)</th><th>Testing / Inspection Result</th><th>Status (Released / Hold)</th><th>QC Officer Sign</th><th>QA Head Release Sign</th></tr>
       ${rows}</table>${sigHtml()}</div>`;
+  }
+
+  function saveWord(body, title) {
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(title)}</title><style>@page Section1{size:297mm 210mm;mso-page-orientation:landscape;margin:10mm}div.Section1{page:Section1}${CSS}.qp{width:100%;margin:0}</style></head><body><div class="Section1">${body}</div></body></html>`;
+    const url = URL.createObjectURL(new Blob(['\ufeff', html], { type: 'application/msword' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = title.replace(/[\\/:*?"<>|]+/g, '_').trim() + '.doc';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function loadJson(url) {
@@ -198,13 +211,21 @@
       draw();
     };
 
-    const showForm = asm => {
+    const showForm = async asm => {
       if (!asm) return;
+      let qc = '';
+      try { qc = (await loadJson('/assembly/qc_report_no/' + encodeURIComponent(asm.assembly_id))).qc_report_no || ''; } catch (e) { }
       const storeKey = 'qp2:' + asm.assembly_id;
-      let st = defaults(asm, inv, ships);
+      let st = defaults(asm, inv, ships, qc);
       try {
         const sv = JSON.parse(localStorage.getItem(storeKey) || 'null');
-        if (sv && Array.isArray(sv.a1) && Array.isArray(sv.a2) && Array.isArray(sv.a3)) st = sv;
+        if (sv && Array.isArray(sv.a1) && Array.isArray(sv.a2) && Array.isArray(sv.a3)) {
+          st = sv;
+          if (qc) {
+            st.a2.forEach(r => { if (r.mat && !r.rep) r.rep = qc; });
+            st.a3.forEach(r => { if (r.prod && !r.rep) r.rep = qc; });
+          }
+        }
       } catch (e) { }
       ovl.innerHTML = `<div class="qpx-bar">
           <button class="rs" data-back>&larr; Back</button>
@@ -215,6 +236,10 @@
           <button class="pr" data-pr="a1"><i class="fa-solid fa-print"></i> Print F1</button>
           <button class="pr" data-pr="a2"><i class="fa-solid fa-print"></i> Print F2</button>
           <button class="pr" data-pr="a3"><i class="fa-solid fa-print"></i> Print F3</button>
+          <button class="wd" data-wd="a1"><i class="fa-solid fa-file-word"></i> Word F1</button>
+          <button class="wd" data-wd="a2"><i class="fa-solid fa-file-word"></i> Word F2</button>
+          <button class="wd" data-wd="a3"><i class="fa-solid fa-file-word"></i> Word F3</button>
+          <button class="wd" data-wd="all"><i class="fa-solid fa-file-word"></i> Word All</button>
           <button class="rs" data-reset><i class="fa-solid fa-rotate-left"></i> Reset</button>
           <button class="cl">Close</button>
         </div><div class="qpx-wrap"></div>`;
@@ -242,12 +267,18 @@
       ovl.querySelector('[data-reset]').addEventListener('click', () => {
         if (!confirm('Are You sure you wanna to restore all the entries to Default')) return;
         try { localStorage.removeItem(storeKey); } catch (e) { }
-        st = defaults(asm, inv, ships); render();
+        st = defaults(asm, inv, ships, qc); render();
       });
       const titles = { a1: 'Quality Plan', a2: 'Incoming Material QC Register', a3: 'Finished Good QC Register' };
       ovl.querySelectorAll('[data-pr]').forEach(b => b.addEventListener('click', () => {
         if (typeof qcPrintWindow !== 'function') { alert('Print is not available.'); return; }
         qcPrintWindow(`<style>${CSS}.qp{width:100%;margin:0}</style>${section(st, false, b.dataset.pr)}`, titles[b.dataset.pr], true);
+      }));
+      ovl.querySelectorAll('[data-wd]').forEach(b => b.addEventListener('click', () => {
+        const w = b.dataset.wd;
+        const keys = w === 'all' ? ['a1', 'a2', 'a3'] : [w];
+        const body = keys.map(k => section(st, false, k)).join('<br clear="all" style="page-break-before:always">');
+        saveWord(body, `${w === 'all' ? 'Quality Plan' : titles[w]} - ${asm.product_name || ''} ${String(asm.assembly_id || '').slice(0, 8)}`);
       }));
     };
 
