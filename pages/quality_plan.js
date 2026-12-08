@@ -6,10 +6,11 @@
   const MIN_ROWS = 10;
 
   const A1 = [
-    ['Stage 1: Incoming Material QC', 'Dimensions, Visual Defects, Supplier COA Verification (if available)', 'As per Raw Material Specs / Approved Drawing', 'Visual inspection', '100% Visual', 'Zero Defects, Pass Specs', 'QC Executive', 'Incoming QC register'],
-    ['Stage 2: In-Process Inspection (IPQC)', 'Component verification, electrical/wiring, line clearance, Assembly/fitment check', 'As per drawing approved. Approved by BOM', 'Visual inspection', '100% Visual', 'Zero defects, correct fitments & connection', 'QC Executive', 'Batch manufacturing record'],
-    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Visual inspection', 'Visual verification, measuring instrument', 'Correct model no., variant, serial no.', 'QC Executive', 'Finished good QC register'],
-    ['Stage 4: Post Packing & Pre-Dispatch (PDI)', 'Proper Packaging & wrapping with belt, Labeling & tagging, Box Quantity', 'Packaging & Labeling', 'Visual inspection', '100% Visual', 'Correct labeling, pristine box', 'QC Executive', 'Batch manufacturing record']
+    ['Stage 1: Incoming Material QC', 'Dimensions, Component verification, electrical/wiring, Visual Defects, Supplier COA Verification (if available)', 'As per Raw Material Specs / Approved Drawing', 'Visual inspection', '100% Visual', 'Zero Defects, Pass Specs', 'QC Executive', 'Incoming QC register'],
+    ['Stage 2: In-Process Inspection (IPQC)', 'line clearance, Assembly/fitment check', 'As per drawing approved. Approved by BOM', 'Visual inspection', '100% Visual', 'Zero defects, correct fitments & connection', 'QC Executive', 'Batch manufacturing record'],
+
+    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Functional, Electrical, Dimemsional & Visual Testing', 'Functional & Visual Verification', 'Correct model no., variant, serial no.', 'QC Executive', 'QC Test Report'],
+    ['Stage 4: Post Packing & Pre-Dispatch (PDI)', 'Proper Packaging & wrapping with belt, Labeling & tagging, Box Quantity', 'Packaging & Labeling', 'Visual inspection', '100% Visual', 'Correct labeling, pristine box', 'QC/Dispatch Incharge', 'Batch manufacturing record']
   ];
   const A1K = ['stage', 'param', 'spec', 'method', 'plan', 'accept', 'agency', 'rec'];
   const A2K = ['sr', 'date', 'mat', 'sup', 'inv', 'qty', 'rep', 'coa', 'st', 'disp', 'sign'];
@@ -62,17 +63,25 @@
     });
     while (a2.length < MIN_ROWS) a2.push(blank(A2K));
     const lots = {};
-    (asm.serials || []).forEach(s => { const k = s.lot_no || '-'; lots[k] = (lots[k] || 0) + 1; });
+    (asm.serials || []).forEach(s => {
+      const no = s.lot_no || '';
+      const dt = s.lot_date || '';
+      const k = no + '|' + dt;
+      if (!lots[k]) lots[k] = { no, dt, n: 0 };
+      lots[k].n++;
+    });
     const released = asm.status === 'completed';
-    const a3 = Object.entries(lots).map(([lot, n], i) => ({
-      sr: String(i + 1),
-      date: fmtDate(when),
-      prod: `${asm.product_name || ''}${asm.model_number ? ' (' + asm.model_number + ')' : ''}`,
-      lot: lot === '-' ? '' : lot,
-      mfg: fmtDate(when),
-      qty: String(n),
-      rep: '', res: 'Pass', status: released ? 'Released' : 'Hold', qc: '', qa: ''
-    }));
+    const a3 = Object.values(lots)
+      .sort((x, y) => new Date(x.dt || 0) - new Date(y.dt || 0))
+      .map((o, i) => ({
+        sr: String(i + 1),
+        date: fmtDate(when),
+        prod: `${asm.product_name || ''}${asm.model_number ? ' (' + asm.model_number + ')' : ''}`,
+        lot: o.no,
+        mfg: fmtDate(o.dt) || fmtDate(when),
+        qty: String(o.n),
+        rep: '', res: 'Pass', status: released ? 'Released' : 'Hold', qc: '', qa: ''
+      }));
     while (a3.length < MIN_ROWS) a3.push(blank(A3K));
     return { a1: A1.map(r => Object.fromEntries(A1K.map((k, i) => [k, r[i]]))), a2, a3 };
   }
@@ -108,7 +117,7 @@
 
   function sigHtml() {
     return `<table><colgroup><col style="width:50%"><col style="width:50%"></colgroup>
-      <tr><td>Prepared By (Quality control manager): Komal<br><br>Sign___________</td><td>Approved (By Director): Prashant sharma<br><br>Sign___________</td></tr></table>`;
+      <tr><td>Prepared By (Quality control manager): <br><br>Sign___________</td><td>Approved (By Director): Prashant sharma<br><br>Sign___________</td></tr></table>`;
   }
 
   function section(st, ed, which) {
@@ -118,7 +127,7 @@
       const rows = st.a1.map((r, i) => `<tr class="ir">${A1K.map(k => `<td>${v(`a1.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
       return `<div class="qp"><h2>ANNEXURE-1: QUALITY PLAN <small>ABM-QC-QF-001-F1</small></h2>
         <table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:12%"><col style="width:10%"><col style="width:11%"><col style="width:13%"><col style="width:10%"><col style="width:14%"></colgroup>
-        <tr><th>Stage</th><th>Inspection / Testing Parameter</th><th>Specification / Standard</th><th>Testing Method / Reference</th><th>Sampling Plan</th><th>Acceptance Criteria</th><th>Inspection Agency</th><th>Record Format</th></tr>
+        <tr><th>Stage</th><th>Inspection / Testing Parameter</th><th>Specification / Standard</th><th>Testing Method / Reference</th><th>SABMing Plan</th><th>Acceptance Criteria</th><th>Inspection Agency</th><th>Record Format</th></tr>
         ${rows}</table>${sigHtml()}</div>`;
     }
     if (which === 'a2') {
