@@ -221,6 +221,7 @@
         const sv = JSON.parse(localStorage.getItem(storeKey) || 'null');
         if (sv && Array.isArray(sv.a1) && Array.isArray(sv.a2) && Array.isArray(sv.a3)) {
           st = sv;
+          st.a2.forEach(r => { if (r.mat) r.coa = 'NA'; });
           if (qc) {
             st.a2.forEach(r => { if (r.mat && !r.rep) r.rep = qc; });
             st.a3.forEach(r => { if (r.prod && !r.rep) r.rep = qc; });
@@ -261,7 +262,9 @@
       ovl.querySelector('.cl').addEventListener('click', close);
       ovl.querySelector('[data-back]').addEventListener('click', showList);
       ovl.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => {
-        st[b.dataset.add].push(blank(b.dataset.add === 'a2' ? A2K : A3K));
+        const row = blank(b.dataset.add === 'a2' ? A2K : A3K);
+        if (b.dataset.add === 'a2') row.coa = 'NA';
+        st[b.dataset.add].push(row);
         persist(); render();
       }));
       ovl.querySelector('[data-reset]').addEventListener('click', () => {
