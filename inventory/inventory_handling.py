@@ -13,13 +13,14 @@ class inventory_manager(mongodbclient):
                  model_no=None, supplier_address=None, serial_numbers=None, product_type=None,
                  warranty_until=None, reason="",
                  parent_product_name="", part_category=None, hologram_numbers=None,
-                 created_by=None, invoice_no="", serial_lots=None, merge_target_id=None):
+                 created_by=None, invoice_no="", serial_lots=None, merge_target_id=None, payment=None):
 
         super().__init__()
 
         # "Add Existing Product": _id of the exact lot the user picked in the UI.
         # When set, add_or_merge() adds into THAT lot (and fails if it is gone).
         self.merge_target_id = merge_target_id
+        self.payment = payment or {}
 
         self.serial_lots = list(serial_lots or [])
         self.taken_lots = {}
@@ -87,7 +88,7 @@ class inventory_manager(mongodbclient):
         return d if d >= 0 else None
 
     @staticmethod
-    def batches_after_increase(lot, added_qty, received_date, warranty_until=None, added_by=None, source="edit"):
+    def batches_after_increase(lot, added_qty, received_date, warranty_until=None, added_by=None, source="edit", extra=None):
         """Returns the lot's new `batches` list after `added_qty` units that arrived on `received_date`
         are added. If warranty_until isn't given it is worked out from the lot's existing warranty
         period (warranty_until - received date of the latest batch) applied to the new arrival date."""
@@ -98,7 +99,11 @@ class inventory_manager(mongodbclient):
             batches.append({"batch_id": uuid.uuid4().hex, "quantity": old_qty,
                             "received_date": ymd(lot.get("purchase_date")),
                             "warranty_until": ymd(lot.get("warranty_until")),
-                            "added_by": lot.get("created_by"), "added_on": None, "source": "initial"})
+                            "added_by": lot.get("created_by"), "added_on": None, "source": "initial",
+                            "supplier": lot.get("supplier"), "supplier_address": lot.get("supplier_address"),
+                            "invoice_no": lot.get("invoice_no"), "lot_no": lot.get("lot_no"),
+                            "price": lot.get("price"), "tax_rate": lot.get("tax_rate"),
+                            "serial_numbers": list(lot.get("serial_numbers") or [])})
         received = ymd(received_date)
         w = ymd(warranty_until)
         if not w and received:
@@ -110,7 +115,7 @@ class inventory_manager(mongodbclient):
         batches.append({"batch_id": uuid.uuid4().hex, "quantity": int(added_qty),
                         "received_date": received, "warranty_until": w,
                         "added_by": added_by, "added_on": datetime.now(timezone.utc).isoformat(),
-                        "source": source})
+                        "source": source, **(extra or {})})
         return batches
 
     @staticmethod
@@ -136,6 +141,13 @@ class inventory_manager(mongodbclient):
         for b in out:
             w = ymd(b.get("warranty_until"))
             b["warranty_until"] = w
+            pay = b.get("payment_mode")
+            if pay:
+                total = b.get("amount_total")
+                paid = float(b.get("paid_amount") or 0)
+                b["payment_status"] = "Paid" if pay == "paid" else ("Partial" if pay == "partial" else "Credit")
+                if total is not None:
+                    b["amount_due"] = round(max(float(total) - (float(total) if pay == "paid" else paid), 0), 2)
             if w:
                 try:
                     left = (datetime.strptime(w, "%Y-%m-%d").date() - today).days
@@ -262,26 +274,47 @@ class inventory_manager(mongodbclient):
                 entry = existing[0]
                 current_serials = entry.get("serial_numbers") or []
                 merged_serials = current_serials + list(self.serial_numbers)
-                new_quantity = int(entry.get("quantity", 0) or 0) + int(self.quantity or 0)
+                old_qty = int(entry.get("quantity", 0) or 0)
+                add_qty = int(self.quantity or 0)
+                new_quantity = old_qty + add_qty
 
                 update_values = {
                     "serial_numbers": merged_serials,
                     "quantity": new_quantity,
-                    "lot_no": self.lot_no,
-                    "supplier": self.supplier,
-                    "supplier_address": self.supplier_address,
-                    "invoice_no": self.invoice_no,
-                    "price": self.price,
-                    "tax_rate": self.tax_rate,
-                    "purchase_date": self.purchase_date,
                     "updated_by": self.created_by,
                 }
+                if self.lot_no:
+                    update_values["lot_no"] = self._merge_lot_numbers(entry.get("lot_no"), [self.lot_no])
                 if self.serial_lots:
                     update_values["serial_lots"] = (entry.get("serial_lots") or []) + self.serial_lots
-                if int(self.quantity or 0) > 0:
+                try:
+                    new_price = float(str(self.price or 0).replace(",", ""))
+                    old_price = float(str(entry.get("price") or 0).replace(",", ""))
+                    if add_qty > 0 and new_price > 0 and new_quantity > 0:
+                        update_values["price"] = round((old_qty * old_price + add_qty * new_price) / new_quantity, 2)
+                except ValueError:
+                    pass
+                if add_qty > 0:
+                    unit = 0.0
+                    try:
+                        unit = float(str(self.price or 0).replace(",", ""))
+                    except ValueError:
+                        pass
+                    total = round(unit * add_qty * (1 + float(self.tax_rate or 0) / 100), 2)
+                    extra = {
+                        "supplier": self.supplier, "supplier_address": self.supplier_address,
+                        "invoice_no": self.invoice_no, "lot_no": self.lot_no,
+                        "price": self.price, "tax_rate": self.tax_rate,
+                        "serial_numbers": list(self.serial_numbers),
+                        "amount_total": total,
+                        "payment_mode": self.payment.get("payment_mode") or "",
+                        "paid_amount": self.payment.get("paid_amount") or 0,
+                        "credit_days": self.payment.get("credit_days") or 0,
+                        "due_date": self.payment.get("due_date"),
+                    }
                     update_values["batches"] = self.batches_after_increase(
-                        entry, int(self.quantity or 0), self.purchase_date, self.warranty_until,
-                        self.created_by, source="restock")
+                        entry, add_qty, self.purchase_date, self.warranty_until,
+                        self.created_by, source="restock", extra=extra)
                 self.update_data(
                     collection_name=collection_name,
                     query={"_id": ObjectId(entry["_id"])},

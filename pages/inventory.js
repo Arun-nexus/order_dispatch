@@ -1624,9 +1624,12 @@ function openViewModal(p) {
       <td style="padding:8px;text-align:right;">${b.quantity ?? '—'}</td>
       <td style="padding:8px;text-align:right;font-weight:600;">${b.in_stock}</td>
       <td style="padding:8px;">${wcell}</td>
+      <td style="padding:8px;">${e(b.supplier || '—')}${b.invoice_no ? `<div class="iv-sub">Inv: ${e(b.invoice_no)}</div>` : ''}${b.lot_no ? `<div class="iv-sub">Lot: ${e(b.lot_no)}</div>` : ''}</td>
+      <td style="padding:8px;text-align:right;">${b.price !== undefined && b.price !== null && b.price !== '' ? ivMoney(b.price) : '—'}${b.tax_rate ? `<div class="iv-sub">Tax ${b.tax_rate}%</div>` : ''}</td>
+      <td style="padding:8px;">${b.payment_status ? `<span class="stock ${b.payment_status === 'Paid' ? 'high' : 'low'}">${b.payment_status}</span>${b.amount_due ? `<div class="iv-sub">Due ${ivMoney(b.amount_due)}${b.due_date ? ' by ' + e(dateTxt(b.due_date)) : ''}</div>` : ''}` : '—'}</td>
     </tr>
     <tr class="iv-batch-detail" data-bi="${bi}" style="display:none;background:var(--bg-light);">
-      <td colspan="4" style="padding:10px 12px;">${detailHtml}</td>
+      <td colspan="7" style="padding:10px 12px;">${detailHtml}</td>
     </tr>`;
   }).join('');
   const batchSection = bv.length ? `
@@ -1636,6 +1639,7 @@ function openViewModal(p) {
         <thead><tr style="text-align:left;color:#64748b;">
           <th style="padding:8px;">Arrived on</th><th style="padding:8px;text-align:right;">Qty arrived</th>
           <th style="padding:8px;text-align:right;">In stock now</th><th style="padding:8px;">Warranty</th>
+          <th style="padding:8px;">Supplier / Invoice</th><th style="padding:8px;text-align:right;">Price</th><th style="padding:8px;">Payment</th>
         </tr></thead>
         <tbody>${batchRows}</tbody>
       </table>

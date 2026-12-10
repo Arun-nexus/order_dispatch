@@ -4986,6 +4986,15 @@ def serial_search(q: str, limit: int = 10, user: dict = Depends(require_role("ad
         raise HTTPException(status_code=500, detail="serial search failed")
 
 
+def _batch_payment(request):
+    mode = (request.payment_mode or "").strip().lower()
+    if mode not in ("paid", "partial", "credit"):
+        return {}
+    amount = round(_unit_price(request) * int(request.quantity or 0) * (1 + float(request.tax_rate or 0) / 100), 2)
+    base = request.purchase_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return _purchase_record_payment(mode, amount, request.paid_amount, request.credit_days, base)
+
+
 def _unit_price(request):
     try:
         return float(str(request.price or 0).replace(",", "").strip() or 0)
@@ -5349,6 +5358,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
             reason=request.reason if request.product_type == "damaged" else "",
             created_by=user["username"],
             merge_target_id=str(existing_lot["_id"]) if existing_lot else None,
+            payment=_batch_payment(request),
         )
         inventory_item.add_or_merge(collection_name=INVENTORY_COLLECTION)
         logging.info("product listed successfully on inventory")
