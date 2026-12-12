@@ -209,6 +209,13 @@ class CreateOrderRequest(BaseModel):
     warranty_charge: float = 0    
     reference: str = ""           
     remarks: str = ""
+    # --- "Add order by invoice" (all optional; a normal manual order sends none of these) ---
+    invoice_no: str = ""
+    invoice_date: str = ""
+    buyer_order_no: str = ""
+    ship_to_different: bool = False
+    ship_to_address: Optional[dict] = None
+    allow_duplicate_invoice: bool = False
 
 
 class CustomerRequest(BaseModel):
@@ -1342,6 +1349,13 @@ def create_order(request: CreateOrderRequest, user: dict = Depends(require_role(
     try:
         if not mongodbclient().get_data(collection_name=ACCOUNTS_COLLECTION, query={"username": reference}):
             raise HTTPException(status_code=400, detail="selected reference user does not exist")
+        invoice_no = (request.invoice_no or "").strip()
+        if invoice_no and not request.allow_duplicate_invoice:
+            dup = _find_order_by_invoice(invoice_no)
+            if dup:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"invoice {invoice_no} is already linked to order {str(dup.get('order_id'))[:8]} ({dup.get('status')}) - confirm 'create anyway' to add it again")
         order_id = _fulfill_order(
             customer_id=request.customer_id,
             customer=request.customer,
@@ -1357,6 +1371,19 @@ def create_order(request: CreateOrderRequest, user: dict = Depends(require_role(
         order_remarks = (request.remarks or "").strip()[:1000]
         if order_remarks:
             extra_vals["order_remarks"] = order_remarks
+        if invoice_no:
+            extra_vals["invoice_no"] = invoice_no
+            extra_vals["invoice_date"] = (request.invoice_date or "").strip()
+            extra_vals["created_from"] = "invoice_import"
+            if (request.buyer_order_no or "").strip():
+                extra_vals["buyer_order_no"] = request.buyer_order_no.strip()[:100]
+        if request.ship_to_different:
+            sa = request.ship_to_address or {}
+            ship_name = str(sa.get("company_name") or "").strip()
+            ship_addr = str(sa.get("address") or "").strip()
+            if ship_name and ship_addr:
+                extra_vals["ship_to_different"] = True
+                extra_vals["ship_to_address"] = {"company_name": ship_name, "address": ship_addr}
         order_manager().update(collection_name=ORDERS_COLLECTION, query={"order_id": order_id},
                                update_values=extra_vals)
         return {"message": "order created successfully", "order_id": order_id}
@@ -1366,6 +1393,209 @@ def create_order(request: CreateOrderRequest, user: dict = Depends(require_role(
     except Exception as e:
         logging.error("order creation failed!")
         raise HTTPException(status_code=500, detail="order creation failed")
+
+
+# ---------------------------------------------------------------------------
+# "Add order by invoice": everything the Orders page needs to review an uploaded invoice.
+# The Excel itself is read in the browser; this endpoint only checks the parsed data against
+# the database (duplicate invoice, existing customer, where every serial number really is).
+# ---------------------------------------------------------------------------
+class InvoiceCheckItem(BaseModel):
+    description: str = ""
+    serial_numbers: list[str] = []
+
+
+class InvoiceCheckRequest(BaseModel):
+    invoice_no: str = ""
+    company_name: str = ""
+    gst_number: str = ""
+    items: list[InvoiceCheckItem] = []
+
+
+_SERIAL_CHECK_LIMIT = 3000
+
+
+def _find_order_by_invoice(invoice_no: str):
+    """An existing, non-cancelled order that already carries this invoice number (set when the order was
+    created from an invoice, or entered later on the Dispatch page)."""
+    inv = (invoice_no or "").strip()
+    if not inv:
+        return None
+    rx = {"$regex": "^\\s*" + re.escape(inv) + "\\s*$", "$options": "i"}
+    found = order_manager().get_data(
+        collection_name=ORDERS_COLLECTION,
+        query={"$or": [{"invoice_no": rx}, {"dispatch.invoice_no": rx}], "status": {"$ne": "cancelled"}},
+        projection={"order_id": 1, "status": 1, "order_date": 1, "invoice_no": 1, "customer.company_name": 1})
+    return found[0] if found else None
+
+
+def _match_customer_for_invoice(gst_number: str, company_name: str):
+    cdb = customer_manager()
+    gst = customer_manager.normalize_gst(gst_number)
+    if gst:
+        hit = cdb.find_by_gst(CUSTOMER_COLLECTION, gst)
+        if hit:
+            return {k: v for k, v in hit.items() if k != "_id"}, "gst"
+    name = (company_name or "").strip()
+    if name:
+        rows = cdb.get_data(CUSTOMER_COLLECTION,
+                            query={"company_name": {"$regex": "^\\s*" + re.escape(name) + "\\s*$", "$options": "i"}})
+        if rows:
+            return {k: v for k, v in rows[0].items() if k != "_id"}, "name"
+    return None, ""
+
+
+def _serial_statuses(serials):
+    """Where is each serial number right now?  Keyed by the lower-cased serial.
+    in_stock          counted in an inventory lot (this is exactly what the order screen can sell)
+    hidden            written on a lot's serial list but beyond that lot's quantity, so it is NOT counted/sellable
+    damaged           on a damaged lot
+    sold              on an order that still holds it (not cancelled-before-dispatch, not returned to stock)
+    allocated         on a demo / sales-person allocation that is not returned yet
+    returned_missing  an order / allocation says it came back to stock, but no inventory lot has it
+    unknown           nowhere
+    """
+    keys, wanted = {}, []
+    for s in serials or []:
+        t = str(s or "").strip()
+        if t and t.lower() not in keys:
+            keys[t.lower()] = t
+            wanted.append(t)
+    if not wanted:
+        return {}
+    if len(wanted) > _SERIAL_CHECK_LIMIT:
+        raise HTTPException(status_code=400, detail="too many serial numbers in one invoice")
+
+    variants = list({v for t in wanted for v in (t, t.lower(), t.upper())})
+    result = {}
+    rank = {"in_stock": 0, "hidden": 1, "damaged": 2}
+
+    for lot in inventory_manager().get_data(collection_name=INVENTORY_COLLECTION,
+                                            query={"serial_numbers": {"$in": variants}}):
+        ptype = lot.get("product_type") or "product"
+        lot_qty = int(lot.get("quantity", 0) or 0)
+        for idx, sn in enumerate(lot.get("serial_numbers") or []):
+            k = str(sn).strip().lower()
+            if k not in keys:
+                continue
+            state = "damaged" if ptype == "damaged" else ("in_stock" if idx < lot_qty else "hidden")
+            if k not in result or rank[state] < rank[result[k]["state"]]:
+                result[k] = {"state": state, "product_name": lot.get("product_name") or "",
+                             "model_no": lot.get("model_no") or "", "product_type": ptype,
+                             "product_id": lot.get("product_id") or "", "lot_id": str(lot.get("_id"))}
+
+    missing = [t for t in wanted if t.lower() not in result or result[t.lower()]["state"] != "in_stock"]
+    holds, came_back = {}, {}
+    if missing:
+        mv = list({v for t in missing for v in (t, t.lower(), t.upper())})
+        events = []
+        for o in order_manager().get_data(
+                collection_name=ORDERS_COLLECTION, query={"items.serial_numbers": {"$in": mv}},
+                projection={"order_id": 1, "status": 1, "order_date": 1, "customer.company_name": 1,
+                            "items.serial_numbers": 1, "returned_serials_processed": 1,
+                            "dispatch.dispatched_at": 1, "dispatch.dispatched_by": 1}):
+            events.append((str(o.get("order_date") or ""), "order", o))
+        for a in mongodbclient().get_data(
+                ALLOCATION_COLLECTION, {"items.serial_numbers": {"$in": mv}},
+                {"allocation_id": 1, "allocation_type": 1, "allotment_date": 1, "return_status": 1,
+                 "converted_to_order": 1, "customer.company_name": 1, "company_name": 1,
+                 "damage_report.reported": 1, "items.serial_numbers": 1}):
+            events.append((str(a.get("allotment_date") or ""), "allocation", a))
+        events.sort(key=lambda e: e[0])
+        for _ts, kind, doc in events:
+            serial_list = [str(sn).strip().lower() for it in (doc.get("items") or []) for sn in (it.get("serial_numbers") or [])]
+            serial_list = [k for k in serial_list if k in keys]
+            if kind == "order":
+                back = {str(s).strip().lower() for s in (doc.get("returned_serials_processed") or [])}
+                label = f"order {str(doc.get('order_id'))[:8]} ({(doc.get('customer') or {}).get('company_name') or '-'}, {doc.get('status')})"
+                for k in serial_list:
+                    if k in back:
+                        came_back[k] = label
+                        holds.pop(k, None)
+                    elif doc.get("status") != "cancelled" or doc.get("dispatch"):
+                        holds[k] = ("sold", label)
+                        came_back.pop(k, None)
+                    else:
+                        came_back[k] = label + " - cancelled before dispatch"
+                        holds.pop(k, None)
+            else:
+                company = (doc.get("customer") or {}).get("company_name") or doc.get("company_name") or "-"
+                label = f"{doc.get('allocation_type') or 'allocation'} {str(doc.get('allocation_id'))[:8]} ({company})"
+                if doc.get("converted_to_order"):
+                    continue          # the order that replaced this demo is what holds the unit now
+                for k in serial_list:
+                    if doc.get("return_status") == "returned":
+                        if not (doc.get("damage_report") or {}).get("reported"):
+                            came_back[k] = label
+                            holds.pop(k, None)
+                    else:
+                        holds[k] = ("allocated", label)
+                        came_back.pop(k, None)
+
+    messages = {
+        "in_stock": "In stock",
+        "hidden": "Written on an inventory lot but outside that lot's quantity, so it is not counted - fix the lot in Inventory",
+        "damaged": "Marked damaged in inventory",
+    }
+    out = {}
+    for k, orig in keys.items():
+        info = result.get(k)
+        if info and info["state"] == "in_stock":
+            info["message"] = messages["in_stock"]
+        elif info:
+            info["message"] = messages[info["state"]]
+        elif k in holds:
+            info = {"state": holds[k][0], "message": f"Already on {holds[k][1]}" if holds[k][0] == "sold" else f"Allocated on {holds[k][1]} - return it first"}
+        elif k in came_back:
+            info = {"state": "returned_missing", "message": f"Recorded as returned from {came_back[k]}, but no inventory lot has it"}
+        else:
+            info = {"state": "unknown", "message": "Not found in inventory, orders or allocations"}
+        out[k] = info
+    return out
+
+
+@app.post("/order/invoice_check")
+def invoice_check(request: InvoiceCheckRequest, user: dict = Depends(require_role("admin", "accounts"))):
+    try:
+        dup = _find_order_by_invoice(request.invoice_no)
+        customer, matched_by = (None, "")
+        if (request.gst_number or "").strip() or (request.company_name or "").strip():
+            customer, matched_by = _match_customer_for_invoice(request.gst_number, request.company_name)
+
+        statuses = _serial_statuses([s for it in request.items for s in it.serial_numbers])
+        items_out = []
+        for it in request.items:
+            per_serial, products = {}, {}
+            for s in it.serial_numbers:
+                t = str(s or "").strip()
+                if not t:
+                    continue
+                info = statuses.get(t.lower())
+                if not info:
+                    continue
+                per_serial[t] = info
+                if info["state"] in ("in_stock", "hidden"):
+                    pk = (info["product_name"], info["model_no"], info["product_type"])
+                    row = products.setdefault(pk, {"product_name": pk[0], "model_no": pk[1], "product_type": pk[2],
+                                                    "product_id": info["product_id"], "count": 0})
+                    row["count"] += 1
+            items_out.append({"serials": per_serial,
+                              "products": sorted(products.values(), key=lambda r: -r["count"])})
+
+        return {
+            "message": "invoice checked",
+            "duplicate_order": ({"order_id": dup.get("order_id"), "status": dup.get("status"),
+                                 "order_date": dup.get("order_date"),
+                                 "company_name": (dup.get("customer") or {}).get("company_name", "")} if dup else None),
+            "customer": customer,
+            "customer_matched_by": matched_by,
+            "items": items_out,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.exception("invoice check failed")
+        raise HTTPException(status_code=500, detail="invoice could not be checked")
 
 
 @app.get("/track_order/{order_id}")

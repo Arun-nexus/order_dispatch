@@ -1775,10 +1775,14 @@ async function renderSerialReviewStep() {
 
   const availableByVariant = {};
   await Promise.all(cartItems.map(async (item) => {
-    const variantKey = `${item.product_id}||${item.model_no || ''}`;
+    // look the product up by NAME + model (same identity the stock check and the allocator use). Looking it
+    // up by product_id alone returned nothing / the wrong product, because inventory products carry a
+    // blank or single-space product_id - so a returned unit the user had picked was dropped here and the
+    // order silently fell back to auto-picking some other serial.
+    const variantKey = `${item.product_name}||${item.model_no || ''}`;
     if (availableByVariant[variantKey]) return;
     try {
-      const params = new URLSearchParams({ product_id: item.product_id, model_no: item.model_no || '' });
+      const params = new URLSearchParams({ product_id: item.product_id, model_no: item.model_no || '', product_name: item.product_name || '' });
       const res = await apiFetch(`/inventory/available_serials?${params.toString()}`);
       const data = await res.json();
       availableByVariant[variantKey] = data.serial_numbers || [];
@@ -1793,7 +1797,7 @@ async function renderSerialReviewStep() {
 
   cartItems.forEach((item) => {
     const rowKey = rowKeyOf(item);
-    const variantKey = `${item.product_id}||${item.model_no || ''}`;
+    const variantKey = `${item.product_name}||${item.model_no || ''}`;
     const available = availableByVariant[variantKey] || [];
     const needed = item.quantity;
     const slots = Math.min(needed, available.length);
@@ -1853,7 +1857,7 @@ async function renderSerialReviewStep() {
         inp.value = wiz.serialChoices[rowKey][slot] || '';
         return;
       }
-      const variantKey = `${item_for(rowKey)?.product_id}||${item_for(rowKey)?.model_no || ''}`;
+      const variantKey = `${item_for(rowKey)?.product_name}||${item_for(rowKey)?.model_no || ''}`;
       const available = availableByVariant[variantKey] || [];
       if (inp.value.trim() && !available.includes(inp.value.trim())) {
         alert('That serial number isn\'t in the available list for this product.');

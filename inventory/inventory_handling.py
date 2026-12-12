@@ -416,11 +416,12 @@ class inventory_manager(mongodbclient):
             # is exactly how a return used to end up creating a second,
             # separate inventory document instead of merging into the old
             # one. Match null/missing the same way "" is matched instead.
-            query = {"product_name": product_name}   # product_id is not part of a product's identity
-            if model_no:
-                query["model_no"] = model_no
-            else:
-                query["model_no"] = {"$in": [None, ""]}
+            # product_id is not part of a product's identity. Name and model are matched exactly the way
+            # allocation / stock-count do it (case-insensitive, spaces ignored) - an exact-text match here
+            # missed the original lot whenever the name or model differed only by case or a stray space, so
+            # the returned unit landed in a second, separate lot instead of going back where it came from.
+            query = {"product_name": self._text_query(product_name) if str(product_name or "").strip() else product_name}
+            query["model_no"] = self._model_query(model_no)
             serial_numbers = list(dict.fromkeys(s for s in (serial_numbers or []) if s))
             # An OK return should never get merged into a "damaged" lot that
             # happens to share the same product_id/name/model_no (e.g. an
@@ -433,8 +434,12 @@ class inventory_manager(mongodbclient):
             if existing:
                 entry = existing[0]
                 current_serials = entry.get("serial_numbers") or []
-                # never re-add a serial the lot already holds (double-return / retry)
-                merged_serials = current_serials + [s for s in serial_numbers if s not in current_serials]
+                # never re-add a serial the lot already holds (double-return / retry).
+                # Returned serials go to the FRONT of the list: list_available_serials() only offers the
+                # first <quantity> serials of a lot, so a returned serial added at the end of a lot whose
+                # serial list is longer than its quantity was counted in stock but never offered on the
+                # order screen ("returned product can't be added to an order again").
+                merged_serials = [s for s in serial_numbers if s not in current_serials] + current_serials
                 added = len(merged_serials) - len(current_serials)
                 # serialed units: quantity follows the serials actually added, so
                 # quantity and serial count can't drift apart
