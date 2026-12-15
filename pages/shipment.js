@@ -94,7 +94,7 @@ function fromServerShape(s) {
       quantity: p.quantity,
       price: p.price,
       warranty: p.warranty || '',
-      parts: (p.parts || []).map(part => ({ name: part.part_name, quantity: part.quantity, status: part.status || 'assembly' })),
+      parts: (p.parts || []).map(part => ({ name: part.part_name, quantity: part.quantity, status: part.status || 'assembly', price: part.price || 0 })),
     })),
   };
 }
@@ -122,7 +122,7 @@ function toServerShape(s) {
       quantity: Number(p.quantity) || 0,
       price: Number(p.price) || 0,
       warranty: p.warranty || '',
-      parts: (p.parts || []).map(part => ({ part_name: part.name, quantity: Number(part.quantity) || 0, status: part.status || 'assembly' })),
+      parts: (p.parts || []).map(part => ({ part_name: part.name, quantity: Number(part.quantity) || 0, status: part.status || 'assembly', price: Number(part.price) || 0 })),
     })),
   };
 }
@@ -1120,7 +1120,8 @@ function openImportInvoiceModal() {
       id: newId(), companyName: '', companyAddress: '', invoiceNo: '', invoiceNote: '', customerId: '',
       gstNumber: '', contactPerson: '', contactNumber: '', contactEmail: '', paymentMode: 'paid',
       paidAmount: 0, creditDays: '', currency: 'INR', exchangeRate: 1, rateNote: '', dispatchDate: todayStr(),
-      receivedDate: '', packing: {}, invoiceTotal: 0, products: []
+      receivedDate: '', packing: {}, invoiceTotal: 0, invParts: [],
+      products: [{ name: '', quantity: 1, price: 0, warranty: '', priceManual: false }]
     };
     renderImportUpload();
     openModal('shipmentModal');
@@ -1208,8 +1209,10 @@ async function applyParsedInvoice(p) {
   d.contactPerson = c ? (c.contractor_person || '') : (p.contact_person || '');
   d.contactNumber = c ? (c.contractor_number || '') : (p.contact_number || '');
   d.contactEmail = c ? (c.contractor_email || '') : (p.contact_email || '');
-  d.products = (p.products || []).map(x => ({ name: x.name, quantity: x.quantity, price: x.price, warranty: '', parts: [] }));
-  d.invoiceNote = `Auto-filled from PDF: ${d.products.length} product(s)${c ? ', existing company matched' : ''}. Orange fields were not found — please fill them.`;
+  d.invParts = (p.parts || []).map(x => ({ name: x.name, quantity: x.quantity, price: x.price, status: 'assembly', product: '0' }));
+  d.products = [{ name: '', quantity: 1, price: 0, warranty: '', priceManual: false }];
+  impRecalc();
+  d.invoiceNote = `Auto-filled from PDF: ${d.invParts.length} part(s)${c ? ', existing company matched' : ''}. Enter the product name(s) and assign each part to its product. Orange fields were not found.`;
   await importFetchRate();
 }
 
@@ -1232,24 +1235,23 @@ function readImportForm() {
     d.contactNumber = g('impNumber').trim();
     d.contactEmail = g('impEmail').trim();
   }
-  const wrap = document.getElementById('impProducts');
-  if (wrap) {
-    wrap.querySelectorAll('[data-p]').forEach(card => {
-      const p = d.products[Number(card.dataset.p)];
-      if (!p) return;
-      p.name = card.querySelector('.ip-name').value.trim();
-      p.quantity = card.querySelector('.ip-qty').value;
-      p.price = card.querySelector('.ip-price').value;
-      p.warranty = card.querySelector('.ip-war').value.trim();
-      card.querySelectorAll('[data-pt]').forEach(row => {
-        const pt = p.parts[Number(row.dataset.pt)];
-        if (!pt) return;
-        pt.name = row.querySelector('.pt-name').value.trim();
-        pt.quantity = row.querySelector('.pt-qty').value;
-        pt.status = row.querySelector('.pt-status').value;
-      });
-    });
-  }
+  document.querySelectorAll('#impProducts [data-p]').forEach(card => {
+    const p = d.products[Number(card.dataset.p)];
+    if (!p) return;
+    p.name = card.querySelector('.ip-name').value.trim();
+    p.quantity = card.querySelector('.ip-qty').value;
+    p.price = card.querySelector('.ip-price').value;
+    p.warranty = card.querySelector('.ip-war').value.trim();
+  });
+  document.querySelectorAll('#impParts [data-pt]').forEach(row => {
+    const pt = d.invParts[Number(row.dataset.pt)];
+    if (!pt) return;
+    pt.name = row.querySelector('.pt-name').value.trim();
+    pt.quantity = row.querySelector('.pt-qty').value;
+    pt.price = row.querySelector('.pt-price').value;
+    pt.status = row.querySelector('.pt-status').value;
+    pt.product = row.querySelector('.pt-prod').value;
+  });
   if (g('impCartons') !== undefined) {
     const pk = {
       cartons: Number(g('impCartons')) || 0,
@@ -1261,27 +1263,48 @@ function readImportForm() {
   }
 }
 
+function impRecalc() {
+  const d = shipmentDraft;
+  d.products.forEach((p, i) => {
+    if (p.priceManual) return;
+    const sum = d.invParts.filter(x => String(x.product) === String(i))
+      .reduce((t, x) => t + (Number(x.price) || 0) * (Number(x.quantity) || 0), 0);
+    if (sum <= 0) return;
+    const q = Number(p.quantity) || 0;
+    p.price = Math.round((q > 0 ? sum / q : sum) * 100) / 100;
+  });
+}
+
 function importProductCard(p, i) {
-  const partRows = (p.parts || []).map((pt, j) => `
-    <div data-pt="${j}" style="display:flex;gap:6px;align-items:center;margin-top:6px;">
-      <input class="pt-name" placeholder="Part name" value="${esc(pt.name)}" style="flex:2;">
-      <input class="pt-qty" type="number" min="0" placeholder="Qty" value="${esc(pt.quantity)}" style="flex:1;">
-      <select class="pt-status" style="flex:1.2;">
-        ${['assembly', 'purchase', 'warranty'].map(s => `<option value="${s}" ${pt.status === s ? 'selected' : ''}>${partStatusLabel(s)}</option>`).join('')}
-      </select>
-      <button type="button" data-act="delPart" data-i="${i}" data-j="${j}" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:30px;height:30px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>
-    </div>`).join('');
+  const d = shipmentDraft;
+  const n = d.invParts.filter(x => String(x.product) === String(i)).length;
   return `
     <div data-p="${i}" style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin-bottom:8px;width:100%;">
       <div style="display:flex;gap:6px;align-items:center;">
-        <input class="ip-name" placeholder="Product name" value="${esc(p.name)}" style="flex:3;" ${impMiss(p.name)}>
-        <input class="ip-qty" type="number" min="0" placeholder="Qty" value="${esc(p.quantity)}" style="flex:1;" ${impMiss(p.quantity)}>
-        <input class="ip-price" type="number" min="0" step="any" placeholder="Price" value="${esc(p.price)}" style="flex:1;">
+        <input class="ip-name" placeholder="Product name (e.g. Syringe Pump)" value="${esc(p.name)}" style="flex:3;" ${impMiss(p.name)}>
+        <input class="ip-qty" type="number" min="1" placeholder="Qty" value="${esc(p.quantity)}" style="flex:1;" ${impMiss(p.quantity)}>
+        <input class="ip-price" type="number" min="0" step="any" placeholder="Price (auto)" value="${esc(p.price)}" style="flex:1.2;">
         <button type="button" data-act="delProd" data-i="${i}" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:34px;height:34px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <input class="ip-war" placeholder="Warranty (e.g. 12 months)" value="${esc(p.warranty)}" style="margin-top:6px;width:100%;">
-      ${partRows}
-      <button type="button" data-act="addPart" data-i="${i}" style="margin-top:8px;padding:6px 10px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:12px;">+ Add Part</button>
+      <small style="color:#64748b;">${n} part(s) assigned · price = parts total ÷ qty (editable)</small>
+    </div>`;
+}
+
+function importPartRow(pt, j) {
+  const d = shipmentDraft;
+  const opts = '<option value="">— belongs to —</option>' + d.products.map((p, i) =>
+    `<option value="${i}" ${String(pt.product) === String(i) ? 'selected' : ''}>${esc(p.name || 'Product ' + (i + 1))}</option>`).join('');
+  return `
+    <div data-pt="${j}" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
+      <input class="pt-name" placeholder="Part name" value="${esc(pt.name)}" style="flex:3;min-width:170px;" ${impMiss(pt.name)}>
+      <input class="pt-qty" type="number" min="0" placeholder="Qty" value="${esc(pt.quantity)}" style="flex:1;min-width:60px;">
+      <input class="pt-price" type="number" min="0" step="any" placeholder="Unit price" value="${esc(pt.price)}" style="flex:1;min-width:70px;">
+      <select class="pt-status" style="flex:1.2;min-width:100px;">
+        ${['assembly', 'purchase', 'warranty'].map(s => `<option value="${s}" ${pt.status === s ? 'selected' : ''}>${partStatusLabel(s)}</option>`).join('')}
+      </select>
+      <select class="pt-prod" style="flex:1.6;min-width:130px;${pt.product === '' ? 'border:1px solid #fb923c;' : ''}">${opts}</select>
+      <button type="button" data-act="delPart" data-j="${j}" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:30px;height:30px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>
     </div>`;
 }
 
@@ -1334,9 +1357,15 @@ function renderImportForm() {
     ${impSection('Company', companyBody)}
     ${impSection('Payment & Currency', payBody)}
     <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;">
-      <div style="font-weight:600;font-size:13px;color:#334155;margin-bottom:10px;">Products (price in ${d.currency})</div>
-      <div id="impProducts">${d.products.map(importProductCard).join('') || '<p style="font-size:13px;color:#94a3b8;">No products found — add them below.</p>'}</div>
+      <div style="font-weight:600;font-size:13px;color:#334155;margin-bottom:4px;">Products (price in ${d.currency})</div>
+      <p style="font-size:12px;color:#64748b;margin-bottom:10px;">Enter the product name(s) these parts are for. Add more products if the invoice covers several.</p>
+      <div id="impProducts">${d.products.map(importProductCard).join('')}</div>
       <button type="button" data-act="addProd" style="padding:8px 12px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:13px;">+ Add Product</button>
+    </div>
+    <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;">
+      <div style="font-weight:600;font-size:13px;color:#334155;margin-bottom:10px;">Parts from invoice — choose which product each belongs to</div>
+      <div id="impParts">${d.invParts.map(importPartRow).join('') || '<p style="font-size:13px;color:#94a3b8;">No parts found — add them below.</p>'}</div>
+      <button type="button" data-act="addPart" style="padding:8px 12px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:13px;">+ Add Part</button>
       <p id="impTotals" style="margin-top:10px;font-size:13px;font-weight:600;color:#334155;text-align:right;"></p>
     </div>
     ${impSection('Packing (optional)', impField('impCartons', 'Cartons', pk.cartons || '', 'number', 'min="0"') + impField('impNet', 'Net weight (kg)', pk.net_weight || '', 'number', 'step="any"') + impField('impGross', 'Gross weight (kg)', pk.gross_weight || '', 'number', 'step="any"') + impField('impCbm', 'CBM', pk.cbm || '', 'number', 'step="any"'))}
@@ -1366,10 +1395,24 @@ function updateImportTotals() {
 }
 
 function importInput(e) {
-  if (e.target.closest('#impProducts') || e.target.id === 'impRate') {
-    readImportForm();
-    updateImportTotals();
+  const t = e.target;
+  const inProd = t.closest('#impProducts');
+  const inPart = t.closest('#impParts');
+  if (!inProd && !inPart && t.id !== 'impRate') return;
+  readImportForm();
+  const d = shipmentDraft;
+  if (t.classList.contains('ip-price')) d.products[Number(t.closest('[data-p]').dataset.p)].priceManual = true;
+  if (t.classList.contains('ip-name')) {
+    document.querySelectorAll('#impParts .pt-prod').forEach(sel => {
+      [...sel.options].forEach(o => { if (o.value !== '') o.textContent = d.products[Number(o.value)].name || 'Product ' + (Number(o.value) + 1); });
+    });
   }
+  impRecalc();
+  document.querySelectorAll('#impProducts [data-p]').forEach(card => {
+    const inp = card.querySelector('.ip-price');
+    if (inp !== t) inp.value = d.products[Number(card.dataset.p)].price;
+  });
+  updateImportTotals();
 }
 
 async function importChange(e) {
@@ -1396,6 +1439,10 @@ async function importChange(e) {
     d.currency = e.target.value;
     await importFetchRate();
     renderImportForm();
+  } else if (e.target.classList.contains('pt-prod')) {
+    readImportForm();
+    impRecalc();
+    renderImportForm();
   }
 }
 
@@ -1405,15 +1452,24 @@ async function importClick(e) {
   const d = shipmentDraft;
   const act = b.dataset.act;
   readImportForm();
-  const i = Number(b.dataset.i);
   if (act === 'cancel') return closeModal('shipmentModal');
   if (act === 'reupload') return renderImportUpload();
-  if (act === 'addProd') d.products.push({ name: '', quantity: '', price: '', warranty: '', parts: [] });
-  else if (act === 'delProd') d.products.splice(i, 1);
-  else if (act === 'addPart') d.products[i].parts.push({ name: '', quantity: '', status: 'assembly' });
-  else if (act === 'delPart') d.products[i].parts.splice(Number(b.dataset.j), 1);
+  if (act === 'addProd') d.products.push({ name: '', quantity: 1, price: 0, warranty: '', priceManual: false });
+  else if (act === 'delProd') {
+    const i = Number(b.dataset.i);
+    if (d.products.length <= 1) return showResponseModal('Product needed', 'Keep at least one product.', false);
+    d.products.splice(i, 1);
+    d.invParts.forEach(x => {
+      if (x.product === '') return;
+      const k = Number(x.product);
+      x.product = k === i ? '' : String(k > i ? k - 1 : k);
+    });
+  }
+  else if (act === 'addPart') d.invParts.push({ name: '', quantity: '', price: '', status: 'assembly', product: d.products.length === 1 ? '0' : '' });
+  else if (act === 'delPart') d.invParts.splice(Number(b.dataset.j), 1);
   else if (act === 'rate') await importFetchRate();
   else if (act === 'save') return saveImportedShipment();
+  impRecalc();
   renderImportForm();
 }
 
@@ -1424,9 +1480,16 @@ function saveImportedShipment() {
   if (!d.companyName) return bad('Company required', 'Select a company or enter its name.');
   if (!d.dispatchDate) return bad('Date required', 'Enter the dispatch date.');
   if (d.currency !== 'INR' && !(d.exchangeRate > 0)) return bad('Rate required', 'Enter a valid exchange rate.');
-  const valid = d.products.filter(p => p.name && Number(p.quantity) > 0);
-  if (!valid.length) return bad('Add a product', 'Add at least one product with a name and quantity.');
-  const total = draftTotal({ products: valid });
+  if (d.products.some(p => !p.name)) return bad('Product name required', 'Enter a name for every product (or remove the empty one).');
+  if (d.products.some(p => !(Number(p.quantity) > 0))) return bad('Quantity required', 'Every product needs a quantity above 0.');
+  const parts = d.invParts.filter(x => x.name);
+  const orphan = parts.filter(x => x.product === '' || !d.products[Number(x.product)]);
+  if (orphan.length) return bad('Assign parts', `${orphan.length} part(s) are not assigned to a product (e.g. ${orphan[0].name}).`);
+  const finalProducts = d.products.map((p, i) => ({
+    name: p.name, quantity: p.quantity, price: p.price, warranty: p.warranty || '',
+    parts: parts.filter(x => String(x.product) === String(i)).map(x => ({ name: x.name, quantity: x.quantity, status: x.status, price: x.price }))
+  }));
+  const total = draftTotal({ products: finalProducts });
   if (d.paymentMode !== 'paid') {
     const days = Number(d.creditDays);
     if (!Number.isInteger(days) || days < 1 || days > 365) return bad('Credit time required', 'Enter credit days (1-365).');
@@ -1436,7 +1499,7 @@ function saveImportedShipment() {
     const paid = Number(d.paidAmount) || 0;
     if (!(paid > 0) || paid >= total) return bad('Check paid amount', 'Paid now must be more than 0 and less than the total (' + curMoney(total, d.currency) + ').');
   }
-  d.products = valid.map(p => ({ ...p, warranty: p.warranty || '', parts: (p.parts || []).filter(pt => pt.name) }));
+  d.products = finalProducts;
   finalizeShipment();
 }
 

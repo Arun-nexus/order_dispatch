@@ -336,7 +336,7 @@ async function validateAndFixEditSerials(rows, items) {
   const removedReport = [];
   for (const row of rows) {
     const idx = Number(row.dataset.idx);
-    const original = items[idx] || {};
+    const original = row._item || items[idx] || {};
     const serialsInput = row.querySelector('.editSerials');
     const qtyInput = row.querySelector('.editQty');
     if (!serialsInput) continue;
@@ -394,9 +394,25 @@ function openEditOrderModal(o) {
     </div>
     <form id="editOrderForm" style="display:flex;flex-direction:column;gap:14px;">
       <div id="editItemsBox" style="display:flex;flex-direction:column;gap:10px;max-height:320px;overflow-y:auto;"></div>
+      <div style="display:flex;gap:8px;">
+        <select id="editAddSel" style="flex:1;padding:8px;border:1px solid var(--border);border-radius:6px;"></select>
+        <button type="button" id="editAddBtn" style="padding:8px 12px;border:1px dashed var(--text-light);border-radius:6px;background:none;cursor:pointer;font-size:12px;"><i class="fa-solid fa-plus"></i> Add Product</button>
+      </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;">
         <input name="company_name" placeholder="Company Name" value="${customer.company_name ?? ''}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
         <input name="gst_number" placeholder="GST Number" value="${customer.gst_number ?? ''}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <textarea name="company_address" placeholder="Company Address" rows="2" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;resize:vertical;">${escapeHtml(customer.company_address ?? '')}</textarea>
+        <input name="contractor_person" placeholder="Contact Person" value="${escapeHtml(customer.contractor_person ?? '')}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <input name="contractor_number" placeholder="Contact Number" value="${escapeHtml(customer.contractor_number ?? '')}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <input name="contractor_email" placeholder="Contact Email" value="${escapeHtml(customer.contractor_email ?? '')}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <label style="font-size:12px;color:var(--text-muted);margin-bottom:-6px;">Order Date</label>
+        <input name="order_date" type="date" value="${(o.order_date || '').slice(0, 10)}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <div style="display:flex;gap:8px;">
+          <input name="warranty_years" type="number" min="1" placeholder="Warranty (years)" value="${o.warranty_years ?? 1}" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:8px;">
+          <input name="warranty_charge" type="number" min="0" placeholder="Warranty charge" value="${o.warranty_charge ?? 0}" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        </div>
+        <input name="credit_days" type="number" min="1" max="60" placeholder="Credit days (only for Credit mode)" value="${(o.payment_details || {}).credit_days ?? ''}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
+        <label style="font-size:13px;display:flex;align-items:center;gap:8px;"><input type="checkbox" name="adjust_inventory" ${o.dispatch ? '' : 'checked'}> Adjust inventory stock for these product changes${o.dispatch ? ' (order already dispatched)' : ''}</label>
         <input name="discount" type="number" min="0" placeholder="Discount" value="${o.discount ?? 0}" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
         <select name="payment_mode" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;">
           ${PAYMENT_MODES.filter(m => m.value !== 'Partial' || o.payment_mode === 'Partial')
@@ -415,7 +431,7 @@ function openEditOrderModal(o) {
     </form>`;
 
   const itemsBox = content.querySelector('#editItemsBox');
-  itemsBox.innerHTML = items.map((it, idx) => `
+  const rowHtml = (it, idx) => `
     <div class="editItemRow" data-idx="${idx}" style="border:1px solid var(--border);border-radius:8px;padding:10px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
         <div style="font-size:13px;font-weight:600;">
@@ -450,45 +466,72 @@ function openEditOrderModal(o) {
         <input type="file" class="editSerialFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
         <span class="editSerialFilePreview" style="font-size:11px;color:var(--primary-dark);"></span>
       </div>
-    </div>`).join('');
+    </div>`;
+  itemsBox.innerHTML = items.map(rowHtml).join('');
 
   function updateRemoveButtonsVisibility() {
     const rows = itemsBox.querySelectorAll('.editItemRow');
-    const onlyOne = rows.length <= 1;
     rows.forEach(row => {
       const btn = row.querySelector('.removeItemBtn');
-      if (btn) btn.style.display = onlyOne ? 'none' : 'inline-block';
+      if (btn) btn.style.display = rows.length <= 1 ? 'none' : 'inline-block';
     });
   }
 
-  itemsBox.querySelectorAll('.removeItemBtn').forEach(btn => {
-    btn.addEventListener('click', () => {
+  itemsBox.addEventListener('click', e => {
+    const rm = e.target.closest('.removeItemBtn');
+    if (rm) {
       if (itemsBox.querySelectorAll('.editItemRow').length <= 1) {
         alert('An order needs at least one product — this is the last one left.');
         return;
       }
-      btn.closest('.editItemRow').remove();
+      rm.closest('.editItemRow').remove();
       updateRemoveButtonsVisibility();
-    });
+      return;
+    }
+    const fb = e.target.closest('.editSerialFileBtn');
+    if (fb) fb.closest('.editItemRow').querySelector('.editSerialFileInput').click();
   });
 
-  itemsBox.querySelectorAll('.editItemRow').forEach(row => {
-    const fileBtn = row.querySelector('.editSerialFileBtn');
-    const fileInput = row.querySelector('.editSerialFileInput');
+  itemsBox.addEventListener('change', e => {
+    if (!e.target.classList.contains('editSerialFileInput')) return;
+    const fileInput = e.target;
+    const row = fileInput.closest('.editItemRow');
     const preview = row.querySelector('.editSerialFilePreview');
-    if (!fileBtn || !fileInput) return;
-    fileBtn.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', () => {
-      const file = fileInput.files[0];
-      if (!file) return;
-      parseSerialsFromFile(file, (serials) => {
-        row.querySelector('.editSerials').value = serials.join(', ');
-        const qtyInput = row.querySelector('.editQty');
-        if (qtyInput) qtyInput.value = serials.length;
-        preview.textContent = `${serials.length} serial number(s) loaded from file.`;
-        fileInput.value = '';
-      }, (msg) => { preview.textContent = msg; preview.style.color = 'var(--danger)'; fileInput.value = ''; });
-    });
+    const file = fileInput.files[0];
+    if (!file) return;
+    parseSerialsFromFile(file, serials => {
+      row.querySelector('.editSerials').value = serials.join(', ');
+      row.querySelector('.editQty').value = serials.length;
+      preview.textContent = `${serials.length} serial number(s) loaded from file.`;
+      fileInput.value = '';
+    }, msg => { preview.textContent = msg; preview.style.color = 'var(--danger)'; fileInput.value = ''; });
+  });
+
+  const addSel = content.querySelector('#editAddSel');
+  const addMap = new Map();
+  (invLookup.products || []).filter(p => p.product_type !== 'damaged' && Number(p.quantity) > 0).forEach(p => {
+    const key = [p.product_id, p.model_no || '', p.product_name || '', p.product_type || ''].join('|');
+    const cur = addMap.get(key);
+    if (cur) cur.stock += Number(p.quantity) || 0;
+    else addMap.set(key, { p, stock: Number(p.quantity) || 0 });
+  });
+  const addable = [...addMap.values()];
+  addSel.innerHTML = '<option value="">Select product to add...</option>' + addable.map((x, i) =>
+    `<option value="${i}">${escapeHtml(x.p.product_name || x.p.product_id)}${x.p.model_no ? ' · ' + escapeHtml(x.p.model_no) : ''}${x.p.product_type ? ' (' + escapeHtml(x.p.product_type) + ')' : ''} — stock ${x.stock}</option>`).join('');
+  content.querySelector('#editAddBtn').addEventListener('click', () => {
+    if (addSel.value === '') return;
+    const p = addable[Number(addSel.value)].p;
+    const item = {
+      product_id: p.product_id, product_name: p.product_name, model_no: p.model_no || '', product_type: p.product_type || '',
+      quantity: 1, price: Number(p.price) || 0, tax_rate: Number(p.tax_rate) || 0, serial_numbers: []
+    };
+    const wrap = document.createElement('div');
+    wrap.innerHTML = rowHtml(item, 'new').trim();
+    const row = wrap.firstElementChild;
+    row._item = item;
+    itemsBox.appendChild(row);
+    addSel.value = '';
+    updateRemoveButtonsVisibility();
   });
 
   updateRemoveButtonsVisibility();
@@ -520,7 +563,7 @@ function openEditOrderModal(o) {
 
     const newItems = rows.map(row => {
       const idx = Number(row.dataset.idx);
-      const original = items[idx] || {};
+      const original = row._item || items[idx] || {};
       const quantity = Math.max(1, Math.floor(Number(row.querySelector('.editQty').value)) || 1);
       const price = Number(row.querySelector('.editPrice').value) || 0;
       const tax_rate = Number(row.querySelector('.editTax').value) || 0;
@@ -535,7 +578,7 @@ function openEditOrderModal(o) {
         price,
         tax_rate,
         serial_numbers,
-        original_index: idx
+        ...(row._item ? {} : { original_index: idx })
       };
     });
 
@@ -546,8 +589,24 @@ function openEditOrderModal(o) {
       discount: Number(fd.get('discount') || 0),
       payment_mode: fd.get('payment_mode'),
       order_remarks: (fd.get('order_remarks') || '').trim(),
+      company_address: (fd.get('company_address') || '').trim(),
+      contractor_person: (fd.get('contractor_person') || '').trim(),
+      contractor_number: (fd.get('contractor_number') || '').trim(),
+      contractor_email: (fd.get('contractor_email') || '').trim(),
+      warranty_years: Math.max(1, Math.floor(Number(fd.get('warranty_years')) || 1)),
+      warranty_charge: Number(fd.get('warranty_charge')) || 0,
+      adjust_inventory: fd.get('adjust_inventory') === 'on',
       remark
     };
+    const newDate = fd.get('order_date');
+    if (newDate && newDate !== (o.order_date || '').slice(0, 10)) {
+      updated_order_value.order_date = newDate + ((o.order_date || '').slice(10) || 'T00:00:00+00:00');
+    }
+    if (updated_order_value.payment_mode === 'Credit') {
+      const days = Number(fd.get('credit_days'));
+      if (!days || days < 1 || days > 60) { alert('Enter credit days between 1 and 60.'); return; }
+      updated_order_value.payment_details = { credit_days: days };
+    }
 
     try {
       const res = await apiFetch(`/order/update/${orderState.activeOrderId}`, {

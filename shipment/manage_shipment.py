@@ -97,6 +97,7 @@ class shipment_manager(mongodbclient):
                     "part_name": part_name,
                     "quantity": part.get("quantity", 0) or 0,
                     "status": status,
+                    "price": part.get("price", 0) or 0,
                 })
 
             normalized.append({

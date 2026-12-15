@@ -18,7 +18,7 @@ from sales.sales_person_manager import sales_person_manager
 from allocation.allocation import allocation_manager
 from request.request_manager import request_manager
 from shipment.manage_shipment import shipment_manager, compute_payment
-from shipment.parse_invoice import parse_invoice
+from shipment.invoice_parser import parse_invoice
 from assembly.manage_assembly import assembly_manager
 from auth import create_access_token, get_current_user, require_role, invalidate_access_cache, _borrowed_roles
 from fastapi.responses import FileResponse,RedirectResponse
@@ -489,6 +489,7 @@ class ShipmentPart(BaseModel):
     part_name: str
     quantity: int = 0
     status: str = "assembly"     
+    price: float = 0
 
 
 class ShipmentProduct(BaseModel):

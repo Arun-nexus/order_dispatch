@@ -155,7 +155,7 @@ def parse_invoice(data):
         "contact_person": contact_person,
         "contact_number": contact_number,
         "contact_email": contact_email,
-        "products": [{"name": p["name"], "quantity": p["quantity"], "price": p["price"]} for p in products],
+        "parts": [{"name": p["name"], "quantity": p["quantity"], "price": p["price"]} for p in products],
         "invoice_total": total,
         "packing": _parse_packing(pages),
     }
