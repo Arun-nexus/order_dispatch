@@ -10,7 +10,7 @@ const spQty = p => Number(p.quantity) || 0;
 const spIsAcc = p => p.product_type === 'accessories';
 const spRole = () => getRole() || '';
 const spCanDemo = () => ['admin', 'accounts', 'service_manager'].includes(spRole());
-const spCanOrder = () => ['admin', 'accounts'].includes(spRole());
+const spCanOrder = () => ['admin', 'accounts', 'service_manager'].includes(spRole());
 const spMoney = n => '₹' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const spDate = d => { if (!d) return '—'; const x = new Date(d); return isNaN(x) ? spEsc(d) : x.toLocaleDateString('en-GB'); };
 const spStockClass = q => (q > 50 ? 'high' : q > 10 ? 'medium' : 'low');

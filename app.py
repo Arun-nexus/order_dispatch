@@ -1345,7 +1345,7 @@ def _fulfill_order(customer_id: str, customer: dict, items: list, payment_mode: 
 
 
 @app.post("/order/create_order/")
-def create_order(request: CreateOrderRequest, user: dict = Depends(require_role("admin", "accounts"))):
+def create_order(request: CreateOrderRequest, user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
     reference = (request.reference or "").strip()
     if not reference:
         raise HTTPException(status_code=400, detail="reference is required, please select a reference user")
@@ -1558,7 +1558,7 @@ def _serial_statuses(serials):
 
 
 @app.post("/order/invoice_check")
-def invoice_check(request: InvoiceCheckRequest, user: dict = Depends(require_role("admin", "accounts"))):
+def invoice_check(request: InvoiceCheckRequest, user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
     try:
         dup = _find_order_by_invoice(request.invoice_no)
         customer, matched_by = (None, "")
@@ -6004,7 +6004,7 @@ def search_customer(term: str = "", user: dict = Depends(get_current_user)):
 
 
 @app.post("/customer/create")
-def create_customer(request: CustomerRequest, user: dict = Depends(require_role("admin", "accounts", "distributor", "inventory_manager"))):
+def create_customer(request: CustomerRequest, user: dict = Depends(require_role("admin", "accounts", "distributor", "inventory_manager", "service_manager"))):
     try:
         gst = customer_manager.normalize_gst(request.gst_number)
         existing = customer_manager().find_by_gst(CUSTOMER_COLLECTION, gst) if gst else None
@@ -6394,7 +6394,7 @@ def search_salesperson(term: str = "", user: dict = Depends(get_current_user)):
 
 
 @app.post("/salesperson/create")
-def create_salesperson(request: SalesPersonRequest, user: dict = Depends(require_role("admin", "accounts"))):
+def create_salesperson(request: SalesPersonRequest, user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
     try:
         new_sp = sales_person_manager(
             name=request.name,

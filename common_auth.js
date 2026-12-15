@@ -7,7 +7,7 @@ const AUTH = {
 const ROLE_ACCESS = {
   admin: ['main_dashboard.html', 'qc.html', 'orders.html', 'inventory.html', 'service_parts.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'create_account.html', 'attendance.html', 'work_report.html'],
   accounts: ['main_dashboard.html', 'orders.html', 'inventory.html', 'service_parts.html', 'service.html', 'allocated.html', 'dispatch.html', 'shipment.html', 'assembly.html', 'users.html', 'reports.html', 'work_report.html'],
-  service_manager: ['service.html', 'inventory.html', 'service_parts.html', 'dispatch.html', 'allocated.html', 'work_report.html'],
+  service_manager: ['service.html', 'orders.html', 'inventory.html', 'service_parts.html', 'dispatch.html', 'allocated.html', 'work_report.html'],
   assembly: ['assembly.html', 'inventory.html', 'work_report.html'],
   technician: ['technician.html', 'technician_dashboard.html', 'work_report.html'],
   distributor: ['distributor.html', 'distributor_orders.html', 'distributor_team.html', 'technician.html', 'work_report.html'],
