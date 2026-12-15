@@ -267,7 +267,7 @@ def install_service_parts(app, ns):
 
     def _demo_rows():
         out = []
-        q = {"allocation_type": "demo_unit", "items.product_type": {"$in": list(SOURCE_TYPES)}}
+        q = {"allocation_type": {"$in": ["demo_unit", "product"]}, "items.product_type": {"$in": list(SOURCE_TYPES)}}
         for a in mongodbclient().database[ALLOCATION_COLLECTION].find(q):
             cust = a.get("customer") or {}
             dead = a.get("return_status") == "returned"

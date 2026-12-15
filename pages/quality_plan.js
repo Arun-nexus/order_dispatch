@@ -2,6 +2,12 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = n => String(n).padStart(2, '0');
   const fmtDate = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : ''; };
+  const nextDay = v => {
+    const d = v ? new Date(v) : null;
+    if (!d || isNaN(d)) return '';
+    d.setDate(d.getDate() + 1);
+    return fmtDate(d);
+  };
   const PLAIN = (() => { const d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; })();
   const MIN_ROWS = 10;
 
@@ -75,7 +81,7 @@
       .sort((x, y) => new Date(x.dt || 0) - new Date(y.dt || 0))
       .map((o, i) => ({
         sr: String(i + 1),
-        date: fmtDate(when),
+        date: nextDay(o.dt || when),
         prod: `${asm.product_name || ''}${asm.model_number ? ' (' + asm.model_number + ')' : ''}`,
         lot: o.no,
         mfg: fmtDate(o.dt) || fmtDate(when),
@@ -128,14 +134,14 @@
       const rows = st.a1.map((r, i) => `<tr class="ir">${A1K.map(k => `<td>${v(`a1.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
       return `<div class="qp"><h2>ANNEXURE-1: QUALITY PLAN <small>ABM-QC-QF-001-F1</small></h2>
         <table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:12%"><col style="width:10%"><col style="width:11%"><col style="width:13%"><col style="width:10%"><col style="width:14%"></colgroup>
-        <tr><th>Stage</th><th>Inspection / Testing Parameter</th><th>Specification / Standard</th><th>Testing Method / Reference</th><th>SABMing Plan</th><th>Acceptance Criteria</th><th>Inspection Agency</th><th>Record Format</th></tr>
+        <tr><th>Stage</th><th>Inspection / Testing Parameter</th><th>Specification / Standard</th><th>Testing Method / Reference</th><th>Sampling Plan</th><th>Acceptance Criteria</th><th>Inspection Agency</th><th>Record Format</th></tr>
         ${rows}</table>${sigHtml()}</div>`;
     }
     if (which === 'a2') {
       const rows = st.a2.map((r, i) => `<tr class="ir">${A2K.map(k => `<td>${v(`a2.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
       return `<div class="qp"><h2>ANNEXURE-2: INCOMING MATERIAL QC REGISTER <small>ABM-QC-QF-001-F2</small></h2>
         <table><colgroup><col style="width:4%"><col style="width:8%"><col style="width:14%"><col style="width:12%"><col style="width:9%"><col style="width:8%"><col style="width:11%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:9%"></colgroup>
-        <tr><th>Sr no</th><th>Date</th><th>Material Name / Description</th><th>Supplier / Manufacturer Name</th><th>Invoice no.</th><th>Qty Received (Unit)</th><th>QC Report No. (QC/IM/YY-YY/XXX)</th><th>Supplier COA (Y/N)</th><th>Inspection / Test Status</th><th>Disposition (Accepted / Rejected)</th><th>QC Sign &amp; Date</th></tr>
+        <tr><th>Sr no</th><th>Date</th><th>Material Name / Description</th><th>Supplier / Manufacturer Name</th><th>Invoice no.</th><th>Qty Received (Unit)</th><th>QC Report No. (QC/IM/YY-YY/XXX)</th><th>Supplier COA (Y/N)</th><th>Inspection / Test Status</th><th>Disposition (Accepted / Rejected)</th><th>QC Sign &amp;</th></tr>
         ${rows}</table>${sigHtml()}</div>`;
     }
     const rows = st.a3.map((r, i) => `<tr class="ir">${A3K.map(k => `<td>${v(`a3.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
