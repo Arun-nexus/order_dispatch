@@ -88,6 +88,7 @@ function fromServerShape(s) {
     dispatchDate: s.dispatch_date,
     receivedDate: s.received_date || '',
     createdAt: s.created_at,
+    packing: s.packing || {},
     products: (s.products || []).map(p => ({
       name: p.product_name,
       quantity: p.quantity,
@@ -115,6 +116,7 @@ function toServerShape(s) {
     exchange_rate: Number(s.exchangeRate) || 1,
     dispatch_date: s.dispatchDate,
     received_date: s.receivedDate || '',
+    packing: s.packing || {},
     products: (s.products || []).map(p => ({
       product_name: p.name,
       quantity: Number(p.quantity) || 0,
@@ -468,6 +470,7 @@ function openViewModal(id) {
     <div class="detail"><small>Total</small><p>${curMoney(draftTotal(s), s.currency)}${s.currency !== 'INR' ? ` ≈ ${money(s.totalInr)} (₹${s.exchangeRate}/${s.currency})` : ''}</p></div>
     <div class="detail"><small>Dispatch Date</small><p>${s.dispatchDate || '—'}</p></div>
     <div class="detail"><small>Received Date</small><p>${s.receivedDate || 'Not received yet'}</p></div>
+    ${s.packing && s.packing.cartons ? `<div class="detail"><small>Packing</small><p>${s.packing.cartons} carton(s) · Net ${s.packing.net_weight} kg · Gross ${s.packing.gross_weight} kg · ${s.packing.cbm} CBM</p></div>` : ''}
     <hr style="margin:14px 0;border:none;border-top:1px solid #eef1f6;">
     <h4 style="margin-bottom:10px;">Products</h4>
     ${(s.products || []).map(p => `
@@ -598,6 +601,8 @@ async function openAddShipmentModal() {
     products: []
   };
   shipmentStep = 1;
+  SHIPMENT_MODAL().style.width = '560px';
+  SHIPMENT_MODAL().onclick = SHIPMENT_MODAL().onchange = SHIPMENT_MODAL().oninput = null;
   renderShipmentStep();
   openModal('shipmentModal');
 }
@@ -614,6 +619,8 @@ async function openEditShipmentModal(id) {
     shipmentDraft.customerId = m ? m.customer_id : '';
   }
   shipmentStep = 1;
+  SHIPMENT_MODAL().style.width = '560px';
+  SHIPMENT_MODAL().onclick = SHIPMENT_MODAL().onchange = SHIPMENT_MODAL().oninput = null;
   renderShipmentStep();
   openModal('shipmentModal');
 }
@@ -1095,6 +1102,346 @@ document.addEventListener('DOMContentLoaded', () => {
   a4Twin(document.querySelector('.top-actions .export'), 'Shipments');
   wireShipmentCardClicks();
   loadShipments();
+});
+
+function impVal(id) { const el = document.getElementById(id); return el ? el.value : undefined; }
+function impMiss(v) { return (v === '' || v === undefined || v === null || v === 0) ? 'style="border:1px solid #fb923c;background:#fff7ed;"' : ''; }
+function impField(id, label, val, type, extra) {
+  return `<div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:140px;"><label style="font-size:12px;color:#64748b;">${label}</label><input id="${id}" type="${type || 'text'}" value="${esc(val)}" ${extra || ''} ${impMiss(val)}></div>`;
+}
+function impSection(title, body) {
+  return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;"><div style="font-weight:600;font-size:13px;color:#334155;margin-bottom:10px;">${title}</div><div style="display:flex;flex-wrap:wrap;gap:10px;">${body}</div></div>`;
+}
+function impNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+function openImportInvoiceModal() {
+  loadCompanyList().then(() => {
+    shipmentDraft = {
+      id: newId(), companyName: '', companyAddress: '', invoiceNo: '', invoiceNote: '', customerId: '',
+      gstNumber: '', contactPerson: '', contactNumber: '', contactEmail: '', paymentMode: 'paid',
+      paidAmount: 0, creditDays: '', currency: 'INR', exchangeRate: 1, rateNote: '', dispatchDate: todayStr(),
+      receivedDate: '', packing: {}, invoiceTotal: 0, products: []
+    };
+    renderImportUpload();
+    openModal('shipmentModal');
+  });
+}
+
+function renderImportUpload(msg, isErr) {
+  const box = SHIPMENT_MODAL();
+  box.style.width = '560px';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <h3>Import Invoice</h3>
+      <button class="close" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button>
+    </div>
+    <label id="impDrop" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed #94a3b8;border-radius:12px;padding:34px 16px;cursor:pointer;background:#f8fafc;text-align:center;">
+      <i class="fa-solid fa-file-pdf" style="font-size:30px;color:#1665ff;"></i>
+      <span style="font-size:14px;color:#334155;font-weight:600;">Click or drop the invoice / packing list PDF here</span>
+      <span style="font-size:12px;color:#94a3b8;">Details will be read automatically. You can edit everything afterwards.</span>
+      <input type="file" id="impFile" accept="application/pdf,.pdf" style="display:none;">
+    </label>
+    <p id="impStatus" style="margin-top:12px;font-size:13px;color:${isErr ? '#dc2626' : '#64748b'};min-height:18px;">${esc(msg || '')}</p>
+    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:14px;">
+      <button type="button" id="impCancel" style="padding:10px 16px;border:none;border-radius:8px;background:#eee;cursor:pointer;">Cancel</button>
+      <button type="button" id="impManual" style="padding:10px 16px;border:none;border-radius:8px;background:#e2e8f0;cursor:pointer;">Skip, fill manually</button>
+    </div>`;
+  box.onclick = box.onchange = box.oninput = null;
+  box.querySelector('.close').addEventListener('click', () => closeModal('shipmentModal'));
+  box.querySelector('#impCancel').addEventListener('click', () => closeModal('shipmentModal'));
+  box.querySelector('#impManual').addEventListener('click', renderImportForm);
+  const drop = box.querySelector('#impDrop');
+  const input = box.querySelector('#impFile');
+  input.addEventListener('change', () => input.files[0] && uploadInvoiceFile(input.files[0]));
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.background = '#eef4ff'; });
+  drop.addEventListener('dragleave', () => drop.style.background = '#f8fafc');
+  drop.addEventListener('drop', e => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    if (f) uploadInvoiceFile(f);
+  });
+}
+
+async function uploadInvoiceFile(file) {
+  const st = document.getElementById('impStatus');
+  if (!/\.pdf$/i.test(file.name)) return renderImportUpload('Please select a PDF file.', true);
+  st.textContent = 'Reading invoice...';
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const r = await apiFetch('/shipment/parse_invoice', { method: 'POST', body: fd });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not read this PDF');
+    await applyParsedInvoice(data.parsed || {});
+    renderImportForm();
+  } catch (e) {
+    renderImportUpload(e.message + ' — you can skip and fill manually.', true);
+  }
+}
+
+async function importFetchRate() {
+  const d = shipmentDraft;
+  if (d.currency === 'INR') { d.exchangeRate = 1; d.rateNote = ''; return; }
+  try {
+    const r = await apiFetch(`/shipment/fx_rate?currency=${d.currency}`);
+    const data = await r.json();
+    if (!r.ok) throw new Error();
+    d.exchangeRate = data.rate;
+    d.rateNote = `Live rate: 1 ${d.currency} = ₹${data.rate}`;
+  } catch (e) {
+    d.rateNote = 'Live rate unavailable — enter the rate manually';
+  }
+}
+
+async function applyParsedInvoice(p) {
+  const d = shipmentDraft;
+  d.invoiceNo = p.invoice_no || '';
+  d.dispatchDate = p.dispatch_date || d.dispatchDate;
+  d.currency = CURRENCIES[p.currency] ? p.currency : 'INR';
+  d.invoiceTotal = Number(p.invoice_total) || 0;
+  d.packing = p.packing || {};
+  const c = companyList.find(x => impNorm(x.company_name) === impNorm(p.company_name));
+  d.customerId = c ? c.customer_id : '';
+  d.companyName = c ? c.company_name : (p.company_name || '');
+  d.companyAddress = c ? (c.company_address || '') : (p.company_address || '');
+  d.gstNumber = c ? (c.gst_number || '') : (p.gst_number || '');
+  d.contactPerson = c ? (c.contractor_person || '') : (p.contact_person || '');
+  d.contactNumber = c ? (c.contractor_number || '') : (p.contact_number || '');
+  d.contactEmail = c ? (c.contractor_email || '') : (p.contact_email || '');
+  d.products = (p.products || []).map(x => ({ name: x.name, quantity: x.quantity, price: x.price, warranty: '', parts: [] }));
+  d.invoiceNote = `Auto-filled from PDF: ${d.products.length} product(s)${c ? ', existing company matched' : ''}. Orange fields were not found — please fill them.`;
+  await importFetchRate();
+}
+
+function readImportForm() {
+  const d = shipmentDraft;
+  const g = impVal;
+  const set = (k, v, fn) => { if (v !== undefined) d[k] = fn ? fn(v) : v; };
+  set('invoiceNo', g('impInvoice'), v => v.trim());
+  set('dispatchDate', g('impDispatch'));
+  set('receivedDate', g('impReceived'));
+  set('paymentMode', g('impPayment'));
+  set('creditDays', g('impCredit'));
+  set('paidAmount', g('impPaid'), v => Number(v) || 0);
+  set('exchangeRate', g('impRate'), v => Number(v) || 0);
+  if (g('impCompanyName') !== undefined) {
+    d.companyName = g('impCompanyName').trim();
+    d.companyAddress = g('impCompanyAddress').trim();
+    d.gstNumber = g('impGst').trim();
+    d.contactPerson = g('impPerson').trim();
+    d.contactNumber = g('impNumber').trim();
+    d.contactEmail = g('impEmail').trim();
+  }
+  const wrap = document.getElementById('impProducts');
+  if (wrap) {
+    wrap.querySelectorAll('[data-p]').forEach(card => {
+      const p = d.products[Number(card.dataset.p)];
+      if (!p) return;
+      p.name = card.querySelector('.ip-name').value.trim();
+      p.quantity = card.querySelector('.ip-qty').value;
+      p.price = card.querySelector('.ip-price').value;
+      p.warranty = card.querySelector('.ip-war').value.trim();
+      card.querySelectorAll('[data-pt]').forEach(row => {
+        const pt = p.parts[Number(row.dataset.pt)];
+        if (!pt) return;
+        pt.name = row.querySelector('.pt-name').value.trim();
+        pt.quantity = row.querySelector('.pt-qty').value;
+        pt.status = row.querySelector('.pt-status').value;
+      });
+    });
+  }
+  if (g('impCartons') !== undefined) {
+    const pk = {
+      cartons: Number(g('impCartons')) || 0,
+      net_weight: Number(g('impNet')) || 0,
+      gross_weight: Number(g('impGross')) || 0,
+      cbm: Number(g('impCbm')) || 0
+    };
+    d.packing = (pk.cartons || pk.net_weight || pk.gross_weight || pk.cbm) ? pk : {};
+  }
+}
+
+function importProductCard(p, i) {
+  const partRows = (p.parts || []).map((pt, j) => `
+    <div data-pt="${j}" style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+      <input class="pt-name" placeholder="Part name" value="${esc(pt.name)}" style="flex:2;">
+      <input class="pt-qty" type="number" min="0" placeholder="Qty" value="${esc(pt.quantity)}" style="flex:1;">
+      <select class="pt-status" style="flex:1.2;">
+        ${['assembly', 'purchase', 'warranty'].map(s => `<option value="${s}" ${pt.status === s ? 'selected' : ''}>${partStatusLabel(s)}</option>`).join('')}
+      </select>
+      <button type="button" data-act="delPart" data-i="${i}" data-j="${j}" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:30px;height:30px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>
+    </div>`).join('');
+  return `
+    <div data-p="${i}" style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin-bottom:8px;width:100%;">
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input class="ip-name" placeholder="Product name" value="${esc(p.name)}" style="flex:3;" ${impMiss(p.name)}>
+        <input class="ip-qty" type="number" min="0" placeholder="Qty" value="${esc(p.quantity)}" style="flex:1;" ${impMiss(p.quantity)}>
+        <input class="ip-price" type="number" min="0" step="any" placeholder="Price" value="${esc(p.price)}" style="flex:1;">
+        <button type="button" data-act="delProd" data-i="${i}" style="border:none;background:#fee2e2;color:#dc2626;border-radius:8px;width:34px;height:34px;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <input class="ip-war" placeholder="Warranty (e.g. 12 months)" value="${esc(p.warranty)}" style="margin-top:6px;width:100%;">
+      ${partRows}
+      <button type="button" data-act="addPart" data-i="${i}" style="margin-top:8px;padding:6px 10px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:12px;">+ Add Part</button>
+    </div>`;
+}
+
+function renderImportForm() {
+  const d = shipmentDraft;
+  const box = SHIPMENT_MODAL();
+  box.style.width = 'min(860px,95vw)';
+  const picked = companyList.find(c => c.customer_id === d.customerId);
+  const companyBody = `
+    <div style="display:flex;flex-direction:column;gap:3px;flex:1 1 100%;">
+      <label style="font-size:12px;color:#64748b;">Company</label>
+      <select id="impCompany">
+        <option value="">➕ New / as per invoice</option>
+        ${companyList.map(c => `<option value="${esc(c.customer_id)}" ${c.customer_id === d.customerId ? 'selected' : ''}>${esc(c.company_name)}</option>`).join('')}
+      </select>
+    </div>
+    ${picked ? `<div style="flex:1 1 100%;background:#f8fafc;border-radius:10px;padding:10px;font-size:13px;color:#475569;">
+        <div><b>${esc(picked.company_name)}</b></div><div>${esc(picked.company_address) || '—'}</div>
+        <div>GST: ${esc(picked.gst_number) || '—'} • ${esc(picked.contractor_person) || ''} ${esc(picked.contractor_number) || ''}</div></div>` : `
+      ${impField('impCompanyName', 'Company Name', d.companyName)}
+      <div style="display:flex;flex-direction:column;gap:3px;flex:1 1 100%;"><label style="font-size:12px;color:#64748b;">Address</label><textarea id="impCompanyAddress" rows="2" ${impMiss(d.companyAddress)}>${esc(d.companyAddress)}</textarea></div>
+      ${impField('impGst', 'GST Number', d.gstNumber)}
+      ${impField('impPerson', 'Contact Person', d.contactPerson)}
+      ${impField('impNumber', 'Contact Number', d.contactNumber)}
+      ${impField('impEmail', 'Contact Email', d.contactEmail)}`}`;
+  const payBody = `
+    <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:140px;"><label style="font-size:12px;color:#64748b;">Payment</label>
+      <select id="impPayment">
+        <option value="paid" ${d.paymentMode === 'paid' ? 'selected' : ''}>Paid (full)</option>
+        <option value="partial" ${d.paymentMode === 'partial' ? 'selected' : ''}>Partial</option>
+        <option value="credit" ${d.paymentMode === 'credit' ? 'selected' : ''}>Credit</option>
+      </select></div>
+    <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:140px;"><label style="font-size:12px;color:#64748b;">Currency</label>
+      <select id="impCurrency">${Object.keys(CURRENCIES).map(c => `<option value="${c}" ${c === d.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    ${d.currency !== 'INR' ? `<div style="flex:1 1 100%;display:flex;gap:8px;align-items:center;">
+        <span style="font-size:13px;color:#64748b;white-space:nowrap;">1 ${d.currency} = ₹</span>
+        <input id="impRate" type="number" step="any" min="0" value="${esc(d.exchangeRate)}" style="flex:1;">
+        <button type="button" data-act="rate" style="padding:8px 12px;border:none;border-radius:8px;background:#e2e8f0;cursor:pointer;">Refresh</button>
+        <small style="color:#94a3b8;">${esc(d.rateNote)}</small></div>` : ''}
+    ${d.paymentMode !== 'paid' ? impField('impCredit', 'Credit days (1-365)', d.creditDays, 'number', 'min="1" max="365"') : ''}
+    ${d.paymentMode === 'partial' ? impField('impPaid', `Paid now (${d.currency})`, d.paidAmount || '', 'number', 'min="0" step="any"') : ''}`;
+  const pk = d.packing || {};
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <h3>Import Invoice — Review &amp; Edit</h3>
+      <button class="close" data-act="cancel" style="border:none;background:none;font-size:20px;cursor:pointer;">&times;</button>
+    </div>
+    ${d.invoiceNote ? `<p style="font-size:12.5px;color:#16a34a;margin-bottom:10px;">${esc(d.invoiceNote)}</p>` : ''}
+    ${impSection('Invoice', impField('impInvoice', 'Invoice No.', d.invoiceNo) + impField('impDispatch', 'Dispatch Date', d.dispatchDate, 'date') + impField('impReceived', 'Received Date (optional)', d.receivedDate, 'date', '').replace(/style="[^"]*"/, ''))}
+    ${impSection('Company', companyBody)}
+    ${impSection('Payment & Currency', payBody)}
+    <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;">
+      <div style="font-weight:600;font-size:13px;color:#334155;margin-bottom:10px;">Products (price in ${d.currency})</div>
+      <div id="impProducts">${d.products.map(importProductCard).join('') || '<p style="font-size:13px;color:#94a3b8;">No products found — add them below.</p>'}</div>
+      <button type="button" data-act="addProd" style="padding:8px 12px;border:1px dashed #94a3b8;border-radius:8px;background:#f8fafc;cursor:pointer;font-size:13px;">+ Add Product</button>
+      <p id="impTotals" style="margin-top:10px;font-size:13px;font-weight:600;color:#334155;text-align:right;"></p>
+    </div>
+    ${impSection('Packing (optional)', impField('impCartons', 'Cartons', pk.cartons || '', 'number', 'min="0"') + impField('impNet', 'Net weight (kg)', pk.net_weight || '', 'number', 'step="any"') + impField('impGross', 'Gross weight (kg)', pk.gross_weight || '', 'number', 'step="any"') + impField('impCbm', 'CBM', pk.cbm || '', 'number', 'step="any"'))}
+    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:14px;">
+      <div style="display:flex;gap:8px;">
+        <button type="button" data-act="cancel" style="padding:10px 16px;border:none;border-radius:8px;background:#eee;cursor:pointer;">Cancel</button>
+        <button type="button" data-act="reupload" style="padding:10px 16px;border:none;border-radius:8px;background:#e2e8f0;cursor:pointer;">Upload another PDF</button>
+      </div>
+      <button type="button" data-act="save" style="padding:10px 16px;border:none;border-radius:8px;background:linear-gradient(135deg,#1665ff,#4c92ff);color:#fff;cursor:pointer;font-weight:600;"><i class="fa-solid fa-check"></i> Save Shipment</button>
+    </div>`;
+  box.onclick = importClick;
+  box.onchange = importChange;
+  box.oninput = importInput;
+  updateImportTotals();
+}
+
+function updateImportTotals() {
+  const el = document.getElementById('impTotals');
+  if (!el) return;
+  const d = shipmentDraft;
+  const t = draftTotal(d);
+  let txt = d.currency === 'INR'
+    ? `Total: ${money(t)}`
+    : `Total: ${curMoney(t, d.currency)} ≈ ${money(Math.round(t * (Number(d.exchangeRate) || 0) * 100) / 100)}`;
+  if (d.invoiceTotal && Math.abs(d.invoiceTotal - t) > 0.01) txt += `  ⚠ invoice total was ${curMoney(d.invoiceTotal, d.currency)}`;
+  el.textContent = txt;
+}
+
+function importInput(e) {
+  if (e.target.closest('#impProducts') || e.target.id === 'impRate') {
+    readImportForm();
+    updateImportTotals();
+  }
+}
+
+async function importChange(e) {
+  const d = shipmentDraft;
+  const id = e.target.id;
+  if (id === 'impCompany') {
+    readImportForm();
+    const c = companyList.find(x => x.customer_id === e.target.value);
+    d.customerId = c ? c.customer_id : '';
+    if (c) {
+      d.companyName = c.company_name;
+      d.companyAddress = c.company_address || '';
+      d.gstNumber = c.gst_number || '';
+      d.contactPerson = c.contractor_person || '';
+      d.contactNumber = c.contractor_number || '';
+      d.contactEmail = c.contractor_email || '';
+    }
+    renderImportForm();
+  } else if (id === 'impPayment') {
+    readImportForm();
+    renderImportForm();
+  } else if (id === 'impCurrency') {
+    readImportForm();
+    d.currency = e.target.value;
+    await importFetchRate();
+    renderImportForm();
+  }
+}
+
+async function importClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const d = shipmentDraft;
+  const act = b.dataset.act;
+  readImportForm();
+  const i = Number(b.dataset.i);
+  if (act === 'cancel') return closeModal('shipmentModal');
+  if (act === 'reupload') return renderImportUpload();
+  if (act === 'addProd') d.products.push({ name: '', quantity: '', price: '', warranty: '', parts: [] });
+  else if (act === 'delProd') d.products.splice(i, 1);
+  else if (act === 'addPart') d.products[i].parts.push({ name: '', quantity: '', status: 'assembly' });
+  else if (act === 'delPart') d.products[i].parts.splice(Number(b.dataset.j), 1);
+  else if (act === 'rate') await importFetchRate();
+  else if (act === 'save') return saveImportedShipment();
+  renderImportForm();
+}
+
+function saveImportedShipment() {
+  const d = shipmentDraft;
+  const bad = (t, m) => showResponseModal(t, m, false);
+  if (!d.invoiceNo) return bad('Invoice required', 'Enter the invoice number.');
+  if (!d.companyName) return bad('Company required', 'Select a company or enter its name.');
+  if (!d.dispatchDate) return bad('Date required', 'Enter the dispatch date.');
+  if (d.currency !== 'INR' && !(d.exchangeRate > 0)) return bad('Rate required', 'Enter a valid exchange rate.');
+  const valid = d.products.filter(p => p.name && Number(p.quantity) > 0);
+  if (!valid.length) return bad('Add a product', 'Add at least one product with a name and quantity.');
+  const total = draftTotal({ products: valid });
+  if (d.paymentMode !== 'paid') {
+    const days = Number(d.creditDays);
+    if (!Number.isInteger(days) || days < 1 || days > 365) return bad('Credit time required', 'Enter credit days (1-365).');
+    d.creditDays = days;
+  }
+  if (d.paymentMode === 'partial') {
+    const paid = Number(d.paidAmount) || 0;
+    if (!(paid > 0) || paid >= total) return bad('Check paid amount', 'Paid now must be more than 0 and less than the total (' + curMoney(total, d.currency) + ').');
+  }
+  d.products = valid.map(p => ({ ...p, warranty: p.warranty || '', parts: (p.parts || []).filter(pt => pt.name) }));
+  finalizeShipment();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('importInvoiceBtn')?.addEventListener('click', openImportInvoiceModal);
 });
 
 window.refreshCurrentPageData = loadShipments;

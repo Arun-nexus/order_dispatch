@@ -926,22 +926,7 @@ class inventory_manager(mongodbclient):
             raise Exception(e)
 
     def allocate_specific_serials(self, collection_name, product_id, serial_numbers, model_no=None, product_name=None, product_type=None):
-        """
-        Deducts exactly the given serial_numbers (a manual/reviewed selection
-        from the order UI, as opposed to allocate_serials' auto oldest-first
-        pick) — one unit per serial, decrementing whichever lot each serial
-        actually belongs to. model_no scopes the search to a single variant's
-        lots, same as allocate_serials/allocate_units, so a serial can't be
-        pulled from the wrong variant.
-
-        Every serial must currently exist in some matching lot's serial_numbers
-        list; if any one of them isn't found (already allocated to another
-        order in the meantime, mistyped, or belongs to a different product),
-        the whole call raises before anything is deducted for THAT serial —
-        serials already processed earlier in the same call are not rolled
-        back, matching this codebase's existing non-transactional style
-        elsewhere (e.g. allocate_serials/allocate_units).
-        """
+        
         try:
             query = self._identity_query(product_id, product_name, model_no, product_type)
             query["quantity"] = {"$gt": 0}
@@ -949,8 +934,6 @@ class inventory_manager(mongodbclient):
 
             allocated = []
             for serial in serial_numbers:
-                # only lots that still have stock left in THIS call (a lot emptied by an earlier
-                # serial is already deleted / at 0 - it must not be matched / decremented again)
                 match = next((e for e in entries
                               if int(e.get("quantity", 0) or 0) > 0 and serial in (e.get("serial_numbers") or [])), None)
                 if not match:
@@ -963,8 +946,6 @@ class inventory_manager(mongodbclient):
                 self._decrement_or_delete(collection_name, match["_id"], new_quantity,
                                            {"serial_numbers": leftover_serials, **lot_update})
                 match.update(lot_update)
-                # keep our local view in sync so two requested serials from the
-                # same lot in one call don't both match the stale entry
                 match["serial_numbers"] = leftover_serials
                 match["quantity"] = new_quantity
 
@@ -975,16 +956,7 @@ class inventory_manager(mongodbclient):
         except Exception as e:
             logging.error("allocating specific serial number(s) failed!")
             raise Exception(e)
-        """
-        Pulls `quantity` serial numbers out of inventory for product_id (oldest lots first),
-        decrementing each lot's quantity and removing the used serials. Returns the list of
-        serial numbers allocated. Raises if stock is insufficient.
-
-        model_no disambiguates between variants that share the same product_id
-        (e.g. the same product in black vs grey, each its own model_no lot) — when
-        given, only lots for that exact model_no are eligible, so a request for
-        one variant can never silently pull serials from another.
-        """
+        
         try:
             query = {"product_id": product_id, "quantity": {"$gt": 0}}
             if model_no is not None:
@@ -1032,12 +1004,7 @@ class inventory_manager(mongodbclient):
             raise Exception(e)
 
     def unserialised_quantity(self, collection_name, product_id, model_no=None, product_name=None, product_type=None):
-        """
-        Units in stock that are NOT backed by a serial number on file: for every live lot,
-        quantity minus the serials listed on it (never below 0). A lot with quantity 5 and
-        2 serials on file has 3 such units. Used so a partially serialised lot is not
-        reported as "short" when only its serial list is shorter than its quantity.
-        """
+        
         try:
             query = self._identity_query(product_id, product_name, model_no, product_type)
             query["quantity"] = {"$gt": 0}
@@ -1052,12 +1019,7 @@ class inventory_manager(mongodbclient):
             raise Exception(e)
 
     def allocate_unserialised_units(self, collection_name, product_id, quantity, model_no=None, product_name=None, product_type=None):
-        """
-        Deducts `quantity` units that have no serial number on file (see unserialised_quantity),
-        oldest lot first. Only the lot quantity goes down - serial numbers listed on a lot are
-        never touched, so serials that were skipped (e.g. already sold) stay exactly as they are.
-        Raises if there are fewer such units than requested.
-        """
+        
         try:
             query = self._identity_query(product_id, product_name, model_no, product_type)
             query["quantity"] = {"$gt": 0}
@@ -1085,30 +1047,7 @@ class inventory_manager(mongodbclient):
             raise Exception(e)
 
     def allocate_units(self, collection_name, product_id, quantity, model_no=None, product_name=None, product_type=None):
-        """
-        Deducts `quantity` units of product_id from inventory (oldest lots first) —
-        for use anywhere a full quantity+serials list is recorded together (e.g. an
-        order line or a demo-unit allocation line), as opposed to allocate_serials'
-        one-record-per-serial callers which genuinely need every unit serialed.
-
-        model_no disambiguates between variants that share the same product_id
-        (e.g. the same product in black vs grey, each its own model_no lot) — when
-        given, only lots for that exact model_no are eligible, so a line ordered
-        for one variant can never silently pull stock/serials from another.
-
-        Unlike allocate_serials, this does NOT require every lot to carry serial
-        numbers: accessories/spare_parts/service_parts are allowed to be stocked
-        with no serial numbers on file (see /inventory/create), so a lot with
-        quantity > 0 but an empty serial_numbers list is still valid stock and
-        must not raise "insufficient stock". Wherever a lot does have serials on
-        file, the matching number of serials is pulled and returned so the caller
-        can still record which units shipped for serialized products.
-
-        Returns the list of serial numbers collected — this may be SHORTER than
-        `quantity` (or empty) when the consumed lots weren't serial-tracked; that
-        is expected and not an error. Raises only if total on-file quantity across
-        all matching lots is insufficient.
-        """
+        
         try:
             query = self._identity_query(product_id, product_name, model_no, product_type)
             query["quantity"] = {"$gt": 0}
@@ -1155,8 +1094,6 @@ class inventory_manager(mongodbclient):
 
     @staticmethod
     def _merge_lot_numbers(existing_lot_no, new_lots):
-        """Inventory keeps ONE lot_no text per entry: distinct lot numbers joined by ", " (old first,
-        then new ones in the order they arrive). An assembly can bring several lots into one entry."""
         merged = []
         for lot in [x.strip() for x in str(existing_lot_no or "").split(",")] + [str(x or "").strip() for x in new_lots]:
             if lot and lot not in merged:
@@ -1167,21 +1104,6 @@ class inventory_manager(mongodbclient):
                            serial_numbers, price=0, tax_rate=0, purchase_date=None,
                            supplier="In-house Assembly", supplier_address="", lot_no="",
                            product_type="product", serial_lots=None):
-        """
-        Called right after an Assembly is marked completed, to push the
-        freshly built units into inventory.
-
-        If an inventory entry already exists with the same product_name +
-        product_id + model_no, the assembled serial numbers are appended to
-        that entry and its quantity is increased by `quantity`. Otherwise a
-        brand new inventory entry is created for this assembled batch.
-
-        serial_lots: list of {"serial_number", "lot_no"} for the units being added (from the assembly).
-        The lot numbers are stored on the entry — as distinct, comma-joined `lot_no` text plus a per-serial
-        `serial_lots` list — so the same lot numbers entered in the assembly show up in inventory.
-
-        Returns {"mode": "merged" | "created", "product_id": ..., "quantity_added": ...}
-        """
         try:
             if not product_name:
                 raise Exception("assembled product must have a product name")
@@ -1242,35 +1164,7 @@ class inventory_manager(mongodbclient):
 
     def add_from_shipment_parts(self, collection_name, parts, product_type,
                                  supplier="", supplier_address="", purchase_date=None, lot_no="", invoice_no=""):
-        """
-        Called right after a Shipment is marked received, to push its parts
-        into inventory — grouped here by product_type so the caller decides
-        which bucket they land in:
-          - parts marked "assembly" on the shipment -> product_type="spare_parts"
-          - parts marked "purchase" / "warranty" on the shipment -> product_type="service_parts"
-
-        parts: list of {
-            "part_name": str,
-            "parent_product_name": str,                        # which shipment product this part belongs to
-            "quantity": int,
-            "part_category": "purchase" | "warranty" | None,  # only meaningful for service_parts
-            "warranty_until": "YYYY-MM-DD" | None,             # only meaningful when part_category == "warranty"
-        }
-
-        Unlike assembled units, shipment parts have no serial numbers (they're
-        tracked purely by quantity) and no natural product_id, so:
-          - if an inventory entry with the same product_name + parent_product_name +
-            product_type + part_category + purchase_date + warranty_until already
-            exists, its quantity is simply increased
-          - otherwise a new entry is created with an auto-generated product_id
-
-        purchase_date and warranty_until are part of the match on purpose: two
-        shipments of the "same" part received on different dates, or covered by
-        different warranty windows, must NOT collapse into one inventory row —
-        each stays its own lot with its own date/warranty so nothing gets mixed.
-
-        Returns a list of {"part_name", "mode": "merged" | "created", "quantity_added"}
-        """
+        
         try:
             results = []
             for part in parts:
@@ -1280,17 +1174,9 @@ class inventory_manager(mongodbclient):
                 if not part_name or quantity <= 0:
                     continue
 
-                part_category = part.get("part_category")     # None | "purchase" | "warranty"
-                warranty_until = part.get("warranty_until")    # only set for "warranty"
+                part_category = part.get("part_category")     
+                warranty_until = part.get("warranty_until")    
 
-                # keep purchase / warranty batches of the same part separate,
-                # and keep the same part name sourced from different products
-                # separate too, so their category/parent isn't lost on merge.
-                # purchase_date and warranty_until are ALSO part of the match:
-                # two shipments of the same part received on different dates,
-                # or with different warranty windows, must land in separate
-                # inventory rows instead of merging their quantity together
-                # (which would silently mix two different dates/warranties).
                 match_query = {
                     "product_name": part_name,
                     "parent_product_name": parent_product_name,
@@ -1306,10 +1192,6 @@ class inventory_manager(mongodbclient):
                 existing = self.get_data(collection_name=collection_name, query=match_query)
 
                 if existing:
-                    # purchase_date and warranty_until are guaranteed identical
-                    # to the existing entry here (they're part of match_query
-                    # above), so merging only ever adds quantity - it never
-                    # overwrites/mixes a different date or warranty window.
                     entry = existing[0]
                     new_quantity = int(entry.get("quantity", 0) or 0) + quantity
                     self.update_data(

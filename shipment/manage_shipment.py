@@ -37,7 +37,7 @@ class shipment_manager(mongodbclient):
     def __init__(self, company_name=None, company_address=None, dispatch_date=None,
                  received_date=None, products=None, created_by=None,
                  customer_id=None, payment_mode="paid", currency="INR", exchange_rate=1,
-                 paid_amount=0, credit_days=0, invoice_no=""):
+                 paid_amount=0, credit_days=0, invoice_no="", packing=None):
         """
         company_name / company_address: destination company details
         dispatch_date: str (YYYY-MM-DD) -> required, when the shipment left
@@ -60,6 +60,7 @@ class shipment_manager(mongodbclient):
         self.company_name = company_name
         self.company_address = company_address or ""
         self.invoice_no = (invoice_no or "").strip()
+        self.packing = packing or {}
         self.dispatch_date = dispatch_date
         self.received_date = received_date or None
         self.products = products or []
@@ -128,6 +129,7 @@ class shipment_manager(mongodbclient):
                 "company_name": self.company_name,
                 "company_address": self.company_address,
                 "invoice_no": self.invoice_no,
+                "packing": self.packing,
                 "dispatch_date": self.dispatch_date,
                 "received_date": self.received_date,          # None until marked received
                 "status": "received" if self.received_date else "pending",

@@ -18,6 +18,7 @@ from sales.sales_person_manager import sales_person_manager
 from allocation.allocation import allocation_manager
 from request.request_manager import request_manager
 from shipment.manage_shipment import shipment_manager, compute_payment
+from shipment.parse_invoice import parse_invoice
 from assembly.manage_assembly import assembly_manager
 from auth import create_access_token, get_current_user, require_role, invalidate_access_cache, _borrowed_roles
 from fastapi.responses import FileResponse,RedirectResponse
@@ -515,6 +516,7 @@ class CreateShipmentRequest(BaseModel):
     credit_days: int = 0          
     currency: str = "INR"
     exchange_rate: float = 1
+    packing: dict = {}
 
 
 class ShipmentReceivedRequest(BaseModel):
@@ -2274,6 +2276,24 @@ def invoice_lookup(invoice_no: str, user: dict = Depends(require_role("inventory
     return {"found": False}
 
 
+@app.post("/shipment/parse_invoice")
+async def parse_shipment_invoice(file: UploadFile = File(...), user: dict = Depends(require_role("inventory_manager", "admin", "accounts"))):
+    from starlette.concurrency import run_in_threadpool
+    data = await file.read()
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="please upload a PDF file")
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="PDF is larger than 15 MB")
+    try:
+        parsed = await run_in_threadpool(parse_invoice, data)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logging.error(f"invoice parsing failed: {e}")
+        raise HTTPException(status_code=500, detail="could not read this invoice")
+    return {"parsed": parsed}
+
+
 @app.get("/shipment/")
 def shipment(user: dict = Depends(require_role("inventory_manager", "admin", "accounts"))):
     try:
@@ -2324,6 +2344,7 @@ def create_shipment(request: CreateShipmentRequest, user: dict = Depends(require
             exchange_rate=request.exchange_rate,
             paid_amount=request.paid_amount,
             credit_days=request.credit_days,
+            packing=request.packing,
         )
         _, shipment_id = shipment_item.add(collection_name=SHIPMENT_COLLECTION)
         ledger_customer_id = None

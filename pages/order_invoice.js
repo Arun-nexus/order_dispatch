@@ -210,7 +210,8 @@ const invState = {
   customer: null, customerOrig: null, customerId: '', customerMatchedBy: '', invoiceBuyer: null, saveCustomerChanges: true,
   ship: { different: false, name: '', address: '', invoiceSaysDifferent: false },
   items: [], paymentMode: '', paymentNote: '', paymentGuess: null,
-  reference: '', referenceNote: '', warrantyYears: 1, warrantyCharge: 0, discount: 0, remarks: ''
+  reference: '', referenceNote: '', warrantyYears: 1, warrantyCharge: 0, discount: 0, remarks: '',
+  inv: { invoice_no: '', invoice_date: '', date_text: '', buyer_order_no: '' }
 };
 let invUid = 0;
 let invRecheckTimer = null;
@@ -253,10 +254,11 @@ function invBuildCatalog() {
     let row = map.get(key);
     if (!row) {
       row = { key, product_id: p.product_id === undefined || p.product_id === null ? '' : p.product_id, product_name: p.product_name || '',
-        model_no: p.model_no || '', product_type: type, stock: 0 };
+        model_no: p.model_no || '', product_type: type, stock: 0, price: p.price, tax_rate: p.tax_rate, lots: [] };
       map.set(key, row);
     }
     row.stock += Number(p.quantity) || 0;
+    if (p._id) row.lots.push({ id: String(p._id), lot_no: p.lot_no || '', quantity: Number(p.quantity) || 0, purchase_date: p.purchase_date || '', supplier: p.supplier || '' });
   });
   return [...map.values()].sort((a, b) => a.product_name.localeCompare(b.product_name));
 }
@@ -303,7 +305,8 @@ function invReset() {
     customer: null, customerOrig: null, customerId: '', customerMatchedBy: '', invoiceBuyer: null, saveCustomerChanges: true,
     ship: { different: false, name: '', address: '', invoiceSaysDifferent: false },
     items: [], paymentMode: '', paymentNote: '', paymentGuess: null, reference: '', referenceNote: '',
-    warrantyYears: 1, warrantyCharge: 0, discount: 0, remarks: ''
+    warrantyYears: 1, warrantyCharge: 0, discount: 0, remarks: '',
+    inv: { invoice_no: '', invoice_date: '', date_text: '', buyer_order_no: '' }
   });
 }
 
@@ -345,6 +348,8 @@ function invBuildState(parsed, check, fileName) {
   });
 
   const inv = parsed.invoice;
+  invState.inv = { invoice_no: inv.invoice_no || '', invoice_date: inv.invoice_date || '', date_text: inv.invoice_date_text || '',
+    buyer_order_no: inv.buyer_order_no || '' };
   const guess = invGuessPayment(inv.payment_terms);
   invState.paymentGuess = guess;
   invState.paymentMode = guess ? guess.mode : '';
@@ -397,7 +402,7 @@ function invCustomerChanged() {
 
 function invIssues() {
   const out = [], c = invState.customer, isNew = !invState.customerId;
-  if (invState.dup && !invState.allowDuplicate) out.push(`Invoice ${invState.parsed.invoice.invoice_no} is already linked to order ${String(invState.dup.order_id).slice(0, 8)} — tick "create anyway" or cancel.`);
+  if (invState.dup && !invState.allowDuplicate) out.push(`Invoice ${invState.inv.invoice_no} is already linked to order ${String(invState.dup.order_id).slice(0, 8)} — tick "create anyway" or cancel.`);
   if (!String(c.company_name).trim()) out.push('Customer name is missing.');
   if (!String(c.company_address).trim()) out.push('Customer address is missing.');
   if (isNew) {
@@ -476,7 +481,12 @@ function invEnsureStyles() {
     .ivo-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap}
     .ivo-btn{padding:10px 18px;border:none;border-radius:8px;cursor:pointer;font-size:14px}
     .ivo-btn.sec{background:var(--border,#e5e7eb)}.ivo-btn.pri{background:var(--primary,#1665ff);color:#fff;font-weight:600}.ivo-btn.go{background:var(--success-dark,#15803d);color:#fff;font-weight:600}
-    .ivo-btn[disabled]{opacity:.6;cursor:wait}`;
+    .ivo-btn[disabled]{opacity:.6;cursor:wait}
+    .ivo-tools{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px}
+    #invInvModal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;justify-content:center;align-items:flex-start;z-index:1100;overflow-y:auto;padding:4vh 2vw}
+    #invInvModal .ivi-box{background:#fff;border-radius:16px;width:min(820px,100%);padding:20px 22px 16px}
+    .ivi-list{max-height:220px;overflow-y:auto;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:6px 10px;margin:6px 0 10px;background:#fff}
+    .ivi-list label{display:flex;gap:8px;align-items:center;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;padding:2px 0;cursor:pointer}`;
   document.head.appendChild(st);
 }
 
@@ -499,6 +509,8 @@ function invEnsureModal() {
 function invClose() {
   const m = document.getElementById('invoiceOrderModal');
   if (m) m.style.display = 'none';
+  const im = document.getElementById('invInvModal');
+  if (im) im.style.display = 'none';
   clearTimeout(invRecheckTimer);
 }
 
@@ -628,8 +640,8 @@ function invItemHtml(it, idx) {
   return `
     <div class="ivo-item" data-uid="${it.uid}">
       <div class="ivo-item-top">
-        <div><strong>Item ${idx + 1}: ${invEsc(it.description)}</strong>
-          <div class="ivo-sub">Invoice line — ${it.hsn ? 'HSN ' + invEsc(it.hsn) + ' · ' : ''}qty ${it.invQty}${it.unit ? ' ' + invEsc(it.unit) : ''} · rate ${invMoney(it.invPrice)} · GST ${it.invTax}%</div></div>
+        <div><strong>Item ${idx + 1}: ${it.manual ? 'New product line' : invEsc(it.description)}</strong>
+          <div class="ivo-sub">${it.manual ? 'Added by you — not on the invoice' : `Invoice line — ${it.hsn ? 'HSN ' + invEsc(it.hsn) + ' · ' : ''}qty ${it.invQty}${it.unit ? ' ' + invEsc(it.unit) : ''} · rate ${invMoney(it.invPrice)} · GST ${it.invTax}%`}</div></div>
         <button type="button" class="ivo-rm" data-act="remove-item" data-uid="${it.uid}" title="Remove this line from the order"><i class="fa-solid fa-trash"></i></button>
       </div>
       <div class="ivo-row">
@@ -639,6 +651,10 @@ function invItemHtml(it, idx) {
         <label class="ivo-f"><span>Price / unit (₹)</span><input type="number" min="0" step="any" data-item="${it.uid}" data-f="price" value="${invEsc(it.price)}"></label>
         <label class="ivo-f"><span>GST %</span><input type="number" min="0" step="any" data-item="${it.uid}" data-f="tax" value="${invEsc(it.tax)}"></label>
         <div class="ivo-f"><span>Line total (incl. GST)</span><div class="ivo-line" id="ivoLine-${it.uid}"></div></div>
+      </div>
+      <div class="ivo-tools">
+        <button type="button" class="ivo-link" data-act="inv-edit" data-uid="${it.uid}"><i class="fa-solid fa-pen-to-square"></i> Edit inventory of this product</button>
+        <button type="button" class="ivo-link" data-act="inv-new" data-uid="${it.uid}"><i class="fa-solid fa-plus"></i> Add as new product in inventory</button>
       </div>
       <div class="ivo-ser">
         <label class="ivo-f"><span>Serial numbers (comma or new-line separated) — leave empty to auto-pick from stock</span>
@@ -651,9 +667,7 @@ function invItemHtml(it, idx) {
 function invRenderReview() {
   const p = invState.parsed, inv = p.invoice;
   const warnHtml = (p.warnings || []).map(w => `<div class="ivo-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${invEsc(w)}</div>`).join('');
-  const dupHtml = invState.dup ? `
-    <div class="ivo-dup"><b>This invoice is already on an order.</b> Order ${invEsc(String(invState.dup.order_id).slice(0, 8))} (${invEsc(invState.dup.company_name || '-')}, ${invEsc(invState.dup.status)}) carries invoice ${invEsc(inv.invoice_no)}.
-      <label style="display:flex;gap:6px;align-items:center;margin-top:6px;"><input type="checkbox" id="ivoDupChk" ${invState.allowDuplicate ? 'checked' : ''}> Create another order for this invoice anyway</label></div>` : '';
+
   const refOptions = '<option value="">— select reference —</option>' + (invState.users || []).map(u =>
     `<option value="${invEsc(u.username)}" ${u.username === invState.reference ? 'selected' : ''}>${invEsc(u.name || u.username)} (${invEsc(u.username)}${u.role === 'distributor' ? ' · Sales' : (u.role ? ' · ' + invEsc(String(u.role).replace('_', ' ')) : '')})</option>`).join('');
   const payOptions = '<option value="">— select payment mode —</option>' + PAYMENT_MODES.map(m => `<option value="${m.value}" ${m.value === invState.paymentMode ? 'selected' : ''}>${m.label}</option>`).join('');
@@ -668,11 +682,13 @@ function invRenderReview() {
         <button type="button" class="ivo-x" data-act="close" title="Close">&times;</button>
       </div>
     </div>
-    ${dupHtml}${warnHtml}
+    <div id="ivoDupBox">${invDupHtml()}</div>${warnHtml}
+    ${invInvoiceHtml()}
     <div id="ivoCheck"></div>
     ${invCustomerHtml()}
     <div class="ivo-sec"><h4><i class="fa-solid fa-boxes-stacked"></i> Products <span class="ivo-sub">Every field is editable. Serial numbers are checked against live stock.</span></h4>
-      <div id="ivoItems">${invState.items.map(invItemHtml).join('')}</div></div>
+      <div id="ivoItems">${invState.items.map(invItemHtml).join('')}</div>
+      <div style="margin-top:4px;"><button type="button" class="ivo-btn sec" data-act="add-item"><i class="fa-solid fa-plus"></i> Add product line</button></div></div>
     <div class="ivo-sec"><h4><i class="fa-solid fa-credit-card"></i> Payment &amp; order details</h4>
       <div class="ivo-grid">
         <label class="ivo-f${invState.paymentMode ? '' : ' miss'}"><span>Payment mode ${invState.paymentGuess ? '<em class="ivo-tag warn">guessed from invoice — confirm</em>' : '<em class="ivo-tag miss">not on invoice</em>'}</span>
@@ -715,6 +731,7 @@ function invSerialStatusHtml(it) {
   const rows = invSerialRows(it);
   if (!rows.length) return '<div class="ivo-sub">No serial numbers listed — units will be auto-picked from stock (oldest first).</div>';
   const ok = rows.filter(r => r.state === 'in_stock'), pend = rows.filter(r => r.state === 'pending'), bad = rows.filter(r => r.state !== 'in_stock' && r.state !== 'pending');
+  const fixable = rows.filter(r => ['unknown', 'returned_missing', 'hidden'].includes(r.state));
   const show = bad.slice(0, 8), more = bad.slice(8);
   const probRow = r => `<div class="ivo-prob"><b>${invEsc(r.sn)}</b> — ${invEsc(r.message)}</div>`;
   return `
@@ -723,6 +740,7 @@ function invSerialStatusHtml(it) {
       ${bad.length ? `<span class="ivo-badge bad">${bad.length} problem</span>` : ''}${pend.length ? `<span class="ivo-badge warn">${pend.length} checking…</span>` : ''}
       <button type="button" class="ivo-link" data-act="recheck" data-uid="${it.uid}">Re-check stock</button>
       ${bad.length ? `<button type="button" class="ivo-link" data-act="rm-bad" data-uid="${it.uid}">Remove the ${bad.length} problem serial(s) from this line</button>` : ''}
+      ${fixable.length ? `<button type="button" class="ivo-link" data-act="inv-add-serials" data-uid="${it.uid}">Fix ${fixable.length} serial(s) in inventory…</button>` : ''}
     </div>
     ${show.map(probRow).join('')}${more.length ? `<details><summary class="ivo-sub" style="cursor:pointer;">and ${more.length} more</summary>${more.map(probRow).join('')}</details>` : ''}`;
 }
@@ -789,6 +807,7 @@ function invOnInput(e) {
   if (t.dataset.req && t.closest('.ivo-f')) t.closest('.ivo-f').classList.toggle('miss', !String(t.value).trim());
   if (t.dataset.cust) { invState.customer[t.dataset.cust] = t.value; invRefreshDerived(); return; }
   if (t.dataset.ship) { invState.ship[t.dataset.ship] = t.value; invRefreshDerived(); return; }
+  if (t.dataset.inv) { invState.inv[t.dataset.inv] = t.value; invRefreshDerived(); return; }
   if (t.dataset.item) {
     const it = invItem(t.dataset.item); if (!it) return;
     const f = t.dataset.f;
@@ -813,9 +832,11 @@ function invOnInput(e) {
 function invOnChange(e) {
   if (invState.stage !== 'review') return;
   const t = e.target;
+  if (t.dataset.inv) { if (t.dataset.inv === 'invoice_no') invRecheckDup(); return; }
   if (t.dataset.item && t.dataset.f === 'product') {
     const it = invItem(t.dataset.item); if (!it) return;
     it.catKey = t.value; it.matchedBy = t.value ? 'manual' : '';
+    invFillDefaults(it);
     t.closest('.ivo-f').classList.toggle('miss', !t.value);
   } else if (t.id === 'ivoPayMode') {
     invState.paymentMode = t.value; invState.paymentGuess = null; invRenderPayExtra(false);
@@ -846,8 +867,14 @@ function invOnClick(e) {
   else if (act === 'remove-item') {
     if (invState.items.length <= 1 && !confirm('This is the last product line. Remove it anyway?')) return;
     invState.items = invState.items.filter(i => i.uid !== b.dataset.uid);
-    document.getElementById('ivoItems').innerHTML = invState.items.map(invItemHtml).join('');
-    invRefreshDerived();
+    invRenderItems();
+  } else if (act === 'add-item') { invAddLine(); }
+  else if (act === 'inv-edit') { invOpenInvEdit(b.dataset.uid); }
+  else if (act === 'inv-new') { invOpenInvNew(b.dataset.uid); }
+  else if (act === 'inv-add-serials') {
+    const it = invItem(b.dataset.uid); if (!it) return;
+    const miss = invSerialRows(it).filter(r => r.state === 'unknown' || r.state === 'returned_missing').map(r => r.sn);
+    invOpenInvEdit(it.uid, miss);
   } else if (act === 'recheck') { const it = invItem(b.dataset.uid); if (it) { invRefreshDerived(); invRecheckSerials(it, true); } }
   else if (act === 'rm-bad') {
     const it = invItem(b.dataset.uid); if (!it) return;
@@ -893,7 +920,7 @@ async function invCreateOrder() {
       invState.customerOrig = { ...c };
     }
 
-    const inv = invState.parsed.invoice;
+    const invx = { ...invState.inv };
     const payload = {
       customer_id: invState.customerId, customer: {},
       items: invState.items.map(it => {
@@ -905,7 +932,7 @@ async function invCreateOrder() {
       discount: Number(invState.discount) || 0, warranty_years: invState.warrantyYears,
       warranty_charge: invState.warrantyYears > 1 ? (Number(invState.warrantyCharge) || 0) : 0,
       remarks: (invState.remarks || '').trim(),
-      invoice_no: inv.invoice_no, invoice_date: inv.invoice_date || inv.invoice_date_text || '', buyer_order_no: inv.buyer_order_no || '',
+      invoice_no: String(invx.invoice_no || '').trim(), invoice_date: invx.invoice_date || invx.date_text || '', buyer_order_no: String(invx.buyer_order_no || '').trim(),
       ship_to_different: !!invState.ship.different,
       ship_to_address: invState.ship.different ? { company_name: invState.ship.name.trim(), address: invState.ship.address.trim() } : null,
       allow_duplicate_invoice: !!invState.allowDuplicate
@@ -913,7 +940,7 @@ async function invCreateOrder() {
     await post('/order/create_order/', payload);
     invClose(); resetWizard(); invReset();
     await loadOrders(); await loadInventoryForOrders();
-    alert(`Order created from invoice ${inv.invoice_no}.`);
+    alert(invx.invoice_no ? `Order created from invoice ${invx.invoice_no}.` : 'Order created.');
   } catch (err) {
     if (err.message !== 'unauthorized' && err.message !== 'forbidden') alert(err.message);
   } finally {
@@ -921,6 +948,450 @@ async function invCreateOrder() {
     const b2 = document.getElementById('ivoCreateBtn');
     if (b2) { b2.disabled = false; b2.innerHTML = '<i class="fa-solid fa-check"></i> Create Order'; }
   }
+}
+
+// =====================================================================================
+// Full-control additions for "Add Order by Invoice":
+//   - invoice no / date / buyer order no are editable
+//   - add a new product line / remove a line
+//   - edit the real inventory (name, model, price, GST, lot, supplier, quantity, serials, faulty)
+//   - add a brand-new product to inventory without leaving the order
+// =====================================================================================
+const invInv = { mode: '', uid: '', entry: null, lotId: '', lot: null, removed: new Set(), busy: false, prefill: '' };
+const invToday = () => new Date().toISOString().slice(0, 10);
+const invIiEl = n => document.querySelector('#invInvBody [data-ii="' + n + '"]');
+const invIiVal = n => { const el = invIiEl(n); return el ? String(el.value === undefined || el.value === null ? '' : el.value).trim() : ''; };
+const invSame = (a, b) => String(a === undefined || a === null ? '' : a).trim() === String(b === undefined || b === null ? '' : b).trim();
+
+function invDupHtml() {
+  if (!invState.dup) return '';
+  return `
+    <div class="ivo-dup"><b>This invoice is already on an order.</b> Order ${invEsc(String(invState.dup.order_id).slice(0, 8))} (${invEsc(invState.dup.company_name || '-')}, ${invEsc(invState.dup.status)}) carries invoice ${invEsc(invState.inv.invoice_no)}.
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px;"><input type="checkbox" id="ivoDupChk" ${invState.allowDuplicate ? 'checked' : ''}> Create another order for this invoice anyway</label></div>`;
+}
+
+function invInvoiceHtml() {
+  const v = invState.inv;
+  const dateHint = !v.invoice_date && v.date_text ? `<div class="ivo-sub">Invoice says: "${invEsc(v.date_text)}" — pick the date.</div>` : '';
+  return `
+    <div class="ivo-sec"><h4><i class="fa-solid fa-file-invoice"></i> Invoice details <span class="ivo-sub">Read from the file — change anything that is wrong.</span></h4>
+      <div class="ivo-grid">
+        ${invField('Invoice no.', 'data-inv="invoice_no"', v.invoice_no, { tag: 'from invoice' })}
+        <div>${invField('Invoice date', 'data-inv="invoice_date"', v.invoice_date, { type: 'date' })}${dateHint}</div>
+        ${invField("Buyer's order no.", 'data-inv="buyer_order_no"', v.buyer_order_no)}
+      </div>
+    </div>`;
+}
+
+async function invRecheckDup() {
+  const no = String(invState.inv.invoice_no || '').trim();
+  try {
+    const data = no ? await invCallCheck({ invoice_no: no }) : { duplicate_order: null };
+    invState.dup = data.duplicate_order || null;
+    invState.allowDuplicate = false;
+  } catch (err) {
+    if (err.message === 'unauthorized' || err.message === 'forbidden') return;
+    invState.dup = null;          // the server checks again when the order is created
+  }
+  const box = document.getElementById('ivoDupBox');
+  if (box) box.innerHTML = invDupHtml();
+  invRefreshDerived();
+}
+
+function invRenderItems() {
+  const box = document.getElementById('ivoItems');
+  if (box) box.innerHTML = invState.items.map(invItemHtml).join('');
+  invRefreshDerived();
+}
+
+// a line added by hand (or newly linked to a product) takes the stock lot's price / GST when those are still blank
+function invFillDefaults(it) {
+  const e = invCatalogEntry(it.catKey);
+  if (!e) return;
+  const blank = v => v === '' || v === undefined || v === null;
+  const put = (f, v) => { const el = document.querySelector(`[data-item="${it.uid}"][data-f="${f}"]`); if (el) el.value = v; };
+  if (blank(it.price) && !blank(e.price)) { it.price = invNum(e.price); put('price', it.price); }
+  if (blank(it.tax) && !blank(e.tax_rate)) { it.tax = invNum(e.tax_rate); put('tax', it.tax); }
+}
+
+function invAddLine() {
+  const it = { uid: 'ivi' + (++invUid), description: '', hsn: '', unit: '', invQty: '', invPrice: '', invTax: '', qty: 1, price: '', tax: '',
+    serialText: '', serialInfo: {}, catKey: '', matchedBy: '', notes: [], manual: true };
+  invState.items.push(it);
+  invRenderItems();
+  const sel = document.querySelector(`[data-item="${it.uid}"][data-f="product"]`);
+  if (sel) { sel.scrollIntoView({ behavior: 'smooth', block: 'center' }); sel.focus(); }
+}
+
+async function invAfterInvChange(uid, oldKey, newKey) {
+  await loadInventoryForOrders();
+  invState.catalog = invBuildCatalog();
+  if (newKey && newKey !== oldKey && invCatalogEntry(newKey)) {
+    const gone = !!oldKey && !invCatalogEntry(oldKey);        // the old product no longer exists (renamed / replaced)
+    invState.items.forEach(x => { if (x.uid === uid || (gone && x.catKey === oldKey)) { x.catKey = newKey; x.matchedBy = 'manual'; } });
+  }
+  const it = invItem(uid);
+  if (it) invFillDefaults(it);
+  invRenderItems();
+  await Promise.all(invState.items.map(x => invRecheckSerials(x, true)));     // stock changed — re-check every line
+}
+
+// ---------------------------------------------------------------- inventory modal shell
+function invInvEnsure() {
+  invEnsureStyles();
+  let m = document.getElementById('invInvModal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'invInvModal';
+  m.innerHTML = '<div class="ivi-box"><div id="invInvBody"></div></div>';
+  document.body.appendChild(m);
+  const body = m.querySelector('#invInvBody');
+  body.addEventListener('click', invInvOnClick);
+  body.addEventListener('input', invInvOnInput);
+  body.addEventListener('change', invInvOnChange);
+  return m;
+}
+
+function invInvClose() {
+  const m = document.getElementById('invInvModal');
+  if (m) m.style.display = 'none';
+  invInv.lot = null; invInv.mode = '';
+}
+
+function invInvErr(msg) {
+  const el = document.getElementById('iviErr');
+  if (!el) { alert(msg); return; }
+  el.textContent = msg; el.style.display = 'block';
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function invInvBusy(on, label) {
+  invInv.busy = on;
+  const b = document.getElementById('iviSaveBtn');
+  if (!b) return;
+  b.disabled = on;
+  if (on) b.textContent = label || 'Saving…';
+  else b.innerHTML = '<i class="fa-solid fa-check"></i> ' + (invInv.mode === 'new' ? 'Add to inventory' : 'Save inventory');
+}
+
+async function invInvFetchLot(lotId) {
+  const res = await apiFetch('/inventory/detail?lot_id=' + encodeURIComponent(lotId));
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'could not load this inventory lot');
+  return data.product;
+}
+
+// ---------------------------------------------------------------- EDIT existing inventory
+async function invOpenInvEdit(uid, prefillSerials) {
+  const it = invItem(uid);
+  if (!it) return;
+  const entry = invCatalogEntry(it.catKey);
+  if (!entry) { alert('First select the inventory product for this line — or use "Add as new product in inventory".'); return; }
+  const wanted = Object.values(it.serialInfo || {}).map(i => i && i.lot_id).filter(Boolean);
+  const lot = entry.lots.find(l => wanted.includes(l.id)) || [...entry.lots].sort((a, b) => b.quantity - a.quantity)[0];
+  if (!lot) { alert('No inventory lot was found for this product.'); return; }
+  Object.assign(invInv, { mode: 'edit', uid, entry, removed: new Set(), prefill: (prefillSerials || []).join('\n'), lot: null });
+  const modal = invInvEnsure();
+  document.getElementById('invInvBody').innerHTML = '<div class="ivo-sub" style="padding:30px;text-align:center;">Loading inventory…</div>';
+  modal.style.display = 'flex';
+  await invInvLoadLot(lot.id);
+}
+
+async function invInvLoadLot(lotId) {
+  try {
+    invInv.lot = await invInvFetchLot(lotId);
+    invInv.lotId = lotId;
+    invInv.removed = new Set();
+    invInvRenderEdit();
+  } catch (err) {
+    if (err.message === 'unauthorized' || err.message === 'forbidden') return;
+    invInvClose();
+    alert(err.message);
+  }
+}
+
+function invInvSerListHtml() {
+  const serials = (invInv.lot && invInv.lot.serial_numbers) || [];
+  const qty = Number(invInv.lot && invInv.lot.quantity) || 0;
+  const f = invIiVal('filter').toLowerCase();
+  const hits = [];
+  serials.forEach((sn, i) => { if (!f || String(sn).toLowerCase().includes(f)) hits.push([sn, i]); });
+  if (!serials.length) return '<div class="ivo-sub">No serial numbers are saved on this lot.</div>';
+  if (!hits.length) return '<div class="ivo-sub">No serial matches your search.</div>';
+  return hits.slice(0, 300).map(([sn, i]) =>
+    `<label><input type="checkbox" data-rmi="${i}" ${invInv.removed.has(sn) ? 'checked' : ''}> <span>${invEsc(sn)}</span>${i >= qty ? ' <em class="ivo-tag warn">outside quantity</em>' : ''}</label>`).join('')
+    + (hits.length > 300 ? `<div class="ivo-sub">Showing the first 300 of ${hits.length} — use the search box to narrow down.</div>` : '');
+}
+
+function invInvRenderEdit() {
+  const lot = invInv.lot, e = invInv.entry;
+  const type = lot.product_type || 'product';
+  const isPart = type === 'spare_parts' || type === 'service_parts';
+  const serials = lot.serial_numbers || [];
+  const qty = Number(lot.quantity) || 0;
+  const outside = Math.max(0, serials.length - qty);
+  const typeLabel = { product: 'Product', accessories: 'Accessory', spare_parts: 'Spare part', service_parts: 'Service part' }[type] || type;
+  const lotPick = e.lots.length > 1
+    ? `<label class="ivo-f full"><span>Inventory lot — this product has ${e.lots.length} lots, pick the one to edit</span>
+        <select data-ii="lot">${e.lots.map(l => `<option value="${invEsc(l.id)}" ${l.id === invInv.lotId ? 'selected' : ''}>Lot ${invEsc(l.lot_no || '—')} · qty ${l.quantity}${l.purchase_date ? ' · ' + invEsc(l.purchase_date) : ''}${l.supplier ? ' · ' + invEsc(l.supplier) : ''}</option>`).join('')}</select></label>` : '';
+  const qtyBox = type === 'product'
+    ? `<div class="ivo-f"><span>Quantity in stock <em class="ivo-tag warn">follows the serial numbers</em></span><div class="ivo-line" id="iviQtyShow">${qty}</div></div>`
+    : `<label class="ivo-f"><span>Quantity in stock</span><input type="number" min="0" step="1" data-ii="qty" value="${qty}"></label>`;
+  const serialSec = isPart ? '<div class="ivo-sub" style="margin-top:8px;">Spare / service parts are tracked by quantity here. Edit hologram numbers from the Inventory page.</div>' : `
+    <div class="ivo-sec" style="margin-top:12px;">
+      <h4><i class="fa-solid fa-barcode"></i> Serial numbers <span class="ivo-sub">${serials.length} saved on this lot — tick the ones to take off this lot</span></h4>
+      <input data-ii="filter" placeholder="Search current serial numbers…" spellcheck="false" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border,#d9e1ec);border-radius:8px;">
+      <div class="ivi-list" id="iviSerList">${invInvSerListHtml()}</div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-bottom:10px;"><input type="checkbox" data-ii="faulty"> Ticked serial(s) are faulty — move them to Damaged stock instead of deleting them</label>
+      ${outside ? `<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-bottom:10px;background:#fff8e6;border:1px solid #f3d9a0;border-radius:8px;padding:8px 10px;"><input type="checkbox" data-ii="syncqty"> ${outside} serial(s) are written on this lot outside its quantity (${qty}). Tick to count them — quantity becomes the number of serials.</label>` : ''}
+      <label class="ivo-f"><span>Add new serial numbers (comma, space or new-line separated)</span>
+        <textarea data-ii="newsn" rows="3" spellcheck="false">${invEsc(invInv.prefill)}</textarea></label>
+    </div>`;
+  document.getElementById('invInvBody').innerHTML = `
+    <div class="ivo-head">
+      <div><h3>Edit inventory — ${invEsc(lot.product_name || e.product_name)}</h3>
+        <span class="ivo-sub">${typeLabel}${lot.model_no ? ' · ' + invEsc(lot.model_no) : ''} · this changes the real inventory as soon as you save.</span></div>
+      <button type="button" class="ivo-x" data-act="ii-close">&times;</button>
+    </div>
+    <div class="ivo-dup" id="iviErr" style="display:none;"></div>
+    <div class="ivo-grid">
+      ${lotPick}
+      ${invField('Product name', 'data-ii="name"', lot.product_name, { required: true })}
+      ${isPart ? '' : invField('Model no.', 'data-ii="model"', lot.model_no)}
+      ${invField('Price / unit (₹)', 'data-ii="price"', lot.price)}
+      ${invField('GST %', 'data-ii="tax"', lot.tax_rate)}
+      ${invField('Lot no.', 'data-ii="lotno"', lot.lot_no)}
+      ${invField('Supplier', 'data-ii="supplier"', lot.supplier)}
+      ${qtyBox}
+    </div>
+    ${serialSec}
+    <div class="ivo-grid" id="iviRecv" style="display:none;margin-top:10px;">
+      ${invField('Date the new units arrived', 'data-ii="recv"', invToday(), { type: 'date', required: true })}
+      ${invField('Warranty until (optional)', 'data-ii="warr"', '', { type: 'date' })}
+    </div>
+    <div class="ivo-sub" id="iviSummary" style="margin:10px 0;"></div>
+    <div class="ivo-foot">
+      <button type="button" class="ivo-btn sec" data-act="ii-close">Cancel</button>
+      <button type="button" class="ivo-btn go" id="iviSaveBtn" data-act="ii-save-edit"><i class="fa-solid fa-check"></i> Save inventory</button>
+    </div>`;
+  invInvRefresh();
+}
+
+function invInvCalc() {
+  const lot = invInv.lot, type = lot.product_type || 'product';
+  const serials = lot.serial_numbers || [];
+  const tracked = type === 'product' || type === 'accessories';
+  const added = tracked ? invParseSerials((invIiEl('newsn') || {}).value) : [];
+  const removed = tracked ? [...invInv.removed] : [];
+  const sync = type === 'product' && !!(invIiEl('syncqty') && invIiEl('syncqty').checked);
+  const oldQty = Number(lot.quantity) || 0;
+  const serialChange = added.length > 0 || removed.length > 0 || sync;
+  let newQty;
+  if (type === 'product') newQty = serialChange ? serials.length - removed.length + added.length : oldQty;
+  else { const el = invIiEl('qty'); newQty = el && String(el.value).trim() !== '' ? Math.floor(Number(el.value)) : oldQty; }
+  return { type, tracked, added, removed, sync, serialChange, oldQty, newQty, serials };
+}
+
+function invInvRefresh() {
+  if (invInv.mode !== 'edit' || !invInv.lot) return;
+  const c = invInvCalc();
+  const qs = document.getElementById('iviQtyShow');
+  if (qs) qs.textContent = c.newQty === c.oldQty ? String(c.oldQty) : `${c.oldQty} → ${c.newQty}`;
+  const sm = document.getElementById('iviSummary');
+  if (sm) {
+    const parts = [];
+    if (c.tracked) parts.push(`Serials: ${c.serials.length} − ${c.removed.length} removed + ${c.added.length} new = ${c.serials.length - c.removed.length + c.added.length}`);
+    parts.push(`Stock quantity: ${c.oldQty} → ${Number.isFinite(c.newQty) ? c.newQty : '?'}`);
+    sm.textContent = parts.join('   ·   ');
+  }
+  const rv = document.getElementById('iviRecv');
+  if (rv) rv.style.display = c.newQty > c.oldQty ? 'grid' : 'none';
+}
+
+async function invInvSaveEdit() {
+  if (invInv.busy || !invInv.lot) return;
+  const lot = invInv.lot, c = invInvCalc();
+  const isPart = c.type === 'spare_parts' || c.type === 'service_parts';
+
+  const name = invIiVal('name');
+  if (!name) return invInvErr('Product name cannot be empty.');
+  const uv = {};
+  if (!invSame(name, lot.product_name)) uv.product_name = name;
+  if (!isPart && !invSame(invIiVal('model'), lot.model_no)) uv.model_no = invIiVal('model');
+  const price = invIiVal('price');
+  if (!invSame(price, lot.price)) {
+    if (price === '' || !(Number(price.replace(/,/g, '')) >= 0)) return invInvErr('Price must be a valid number.');
+    uv.price = price;
+  }
+  const tax = invIiVal('tax');
+  if (!invSame(tax, lot.tax_rate)) {
+    if (tax === '' || !(Number(tax) >= 0)) return invInvErr('GST % must be a valid number.');
+    uv.tax_rate = Number(tax);
+  }
+  if (!invSame(invIiVal('lotno'), lot.lot_no)) uv.lot_no = invIiVal('lotno');
+  if (!invSame(invIiVal('supplier'), lot.supplier)) uv.supplier = invIiVal('supplier');
+
+  if (!Number.isFinite(c.newQty) || c.newQty < 0) return invInvErr('Quantity must be 0 or more.');
+  const has = (list, sn) => list.some(x => String(x).trim().toLowerCase() === String(sn).trim().toLowerCase());
+  const dupes = c.added.filter(sn => has(c.serials, sn) && !has(c.removed, sn));
+  if (dupes.length) return invInvErr(`Already on this lot: ${dupes.slice(0, 8).join(', ')}${dupes.length > 8 ? '…' : ''} — take them out of "new serial numbers".`);
+  if (c.type === 'product' ? c.serialChange : c.newQty !== c.oldQty) uv.quantity = c.newQty;
+
+  let recv = '', warr = '';
+  if (c.newQty > c.oldQty) {
+    recv = invIiVal('recv'); warr = invIiVal('warr');
+    if (!recv) return invInvErr(`You are adding ${c.newQty - c.oldQty} unit(s) — enter the date they arrived.`);
+    if (warr && warr < recv) return invInvErr('Warranty-until cannot be before the arrival date.');
+  }
+  if (!Object.keys(uv).length && !c.added.length && !c.removed.length) return invInvErr('Nothing was changed.');
+
+  const faulty = !!(invIiEl('faulty') && invIiEl('faulty').checked);
+  const body = { updated_values: uv, new_serial_numbers: c.added,
+    remove_serial_numbers: faulty ? [] : c.removed, faulty_serial_numbers: faulty ? c.removed : [] };
+  if (recv) { body.batch_received_date = recv; if (warr) body.batch_warranty_until = warr; }
+
+  invInvBusy(true);
+  let ok = false;
+  try {
+    const res = await apiFetch('/inventory/update/' + encodeURIComponent(invInv.lotId), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'inventory update failed');
+    ok = true;
+  } catch (err) {
+    if (err.message !== 'unauthorized' && err.message !== 'forbidden') invInvErr(err.message);
+  } finally {
+    invInvBusy(false);
+  }
+  if (!ok) return;
+  const newKey = [invSlug(uv.product_name !== undefined ? uv.product_name : lot.product_name),
+    invSlug(uv.model_no !== undefined ? uv.model_no : lot.model_no), lot.product_type || 'product'].join('||');
+  const oldKey = invInv.entry.key, uid = invInv.uid;
+  invInvClose();
+  await invAfterInvChange(uid, oldKey, newKey);
+}
+
+// ---------------------------------------------------------------- NEW product in inventory
+function invOpenInvNew(uid) {
+  const it = invItem(uid);
+  if (!it) return;
+  Object.assign(invInv, { mode: 'new', uid, entry: null, lot: null, lotId: '', removed: new Set(), prefill: '' });
+  const modal = invInvEnsure();
+  const taxGuess = it.tax === '' || it.tax === undefined ? '' : Math.round(Number(it.tax) || 0);
+  document.getElementById('invInvBody').innerHTML = `
+    <div class="ivo-head">
+      <div><h3>Add new product to inventory</h3>
+        <span class="ivo-sub">Creates a new stock entry and links this order line to it. If a product with the same name + model already exists, use "Edit inventory" on it instead.</span></div>
+      <button type="button" class="ivo-x" data-act="ii-close">&times;</button>
+    </div>
+    <div class="ivo-dup" id="iviErr" style="display:none;"></div>
+    <div class="ivo-grid">
+      <label class="ivo-f"><span>Type</span><select data-ii="ptype"><option value="product">Product (serial numbers)</option><option value="accessories">Accessory</option></select></label>
+      ${invField('Product name', 'data-ii="name"', it.description, { required: true })}
+      ${invField('Model no.', 'data-ii="model"', '')}
+      ${invField('Price / unit (₹)', 'data-ii="price"', it.price, { required: true })}
+      ${invField('GST %', 'data-ii="tax"', taxGuess)}
+      ${invField('Purchase / arrival date', 'data-ii="pdate"', invToday(), { type: 'date' })}
+      ${invField('Lot no.', 'data-ii="lotno"', '')}
+      ${invField('Supplier', 'data-ii="supplier"', '')}
+      ${invField('Supplier invoice no.', 'data-ii="invno"', '')}
+      <label class="ivo-f" id="iviQtyBox" style="display:none;"><span>Quantity</span><input type="number" min="1" step="1" data-ii="qty" value="${invEsc(it.qty || 1)}"></label>
+    </div>
+    <label class="ivo-f" style="margin-top:10px;"><span id="iviSnLabel">Serial numbers — one per unit; quantity = number of serials</span>
+      <textarea data-ii="newsn" rows="4" spellcheck="false">${invEsc(it.serialText)}</textarea></label>
+    <div class="ivo-sub" id="iviNewNote" style="margin:6px 0 10px;"></div>
+    <div class="ivo-foot">
+      <button type="button" class="ivo-btn sec" data-act="ii-close">Cancel</button>
+      <button type="button" class="ivo-btn go" id="iviSaveBtn" data-act="ii-save-new"><i class="fa-solid fa-check"></i> Add to inventory</button>
+    </div>`;
+  modal.style.display = 'flex';
+  invInvNewRefresh();
+}
+
+function invInvNewRefresh() {
+  const type = invIiVal('ptype') || 'product';
+  const qb = document.getElementById('iviQtyBox');
+  if (qb) qb.style.display = type === 'accessories' ? 'flex' : 'none';
+  const lb = document.getElementById('iviSnLabel');
+  if (lb) lb.textContent = type === 'product' ? 'Serial numbers — one per unit; quantity = number of serials' : 'Serial numbers (optional for accessories — if given, they set the quantity)';
+  const n = invParseSerials((invIiEl('newsn') || {}).value).length;
+  const nt = document.getElementById('iviNewNote');
+  if (nt) nt.textContent = (type === 'accessories' ? 'Accessories need a supplier and a supplier invoice no. ' : '') + (n ? `${n} serial number(s) entered.` : '');
+}
+
+async function invInvSaveNew() {
+  if (invInv.busy) return;
+  const it = invItem(invInv.uid);
+  const type = invIiVal('ptype') || 'product';
+  const name = invIiVal('name');
+  if (!name) return invInvErr('Product name is required.');
+  const price = invIiVal('price');
+  if (price === '' || !(Number(price.replace(/,/g, '')) >= 0)) return invInvErr('Enter the price per unit.');
+  const taxRaw = invIiVal('tax');
+  const tax = taxRaw === '' ? 0 : Number(taxRaw);
+  if (!(tax >= 0)) return invInvErr('GST % must be a valid number.');
+  const serials = invParseSerials((invIiEl('newsn') || {}).value);
+  let qty;
+  if (type === 'product') {
+    if (!serials.length) return invInvErr('A product needs serial numbers — its quantity is the number of serials.');
+    qty = serials.length;
+  } else {
+    qty = serials.length || Math.floor(Number(invIiVal('qty')) || 0);
+    if (qty < 1) return invInvErr('Enter the quantity.');
+    if (!invIiVal('supplier')) return invInvErr('Supplier is required for accessories.');
+    if (!invIiVal('invno')) return invInvErr('Supplier invoice no. is required for accessories.');
+  }
+  const body = { product_name: name, product_id: ' ', quantity: qty, purchase_date: invIiVal('pdate') || invToday(), lot_no: invIiVal('lotno'),
+    supplier: invIiVal('supplier'), price: price, tax_rate: Math.round(tax), model_no: invIiVal('model'), invoice_no: invIiVal('invno'),
+    serial_numbers: serials, product_type: type, payment_mode: '' };
+
+  invInvBusy(true);
+  let ok = false;
+  try {
+    const res = await apiFetch('/inventory/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'could not add this product to inventory');
+    ok = true;
+  } catch (err) {
+    if (err.message !== 'unauthorized' && err.message !== 'forbidden') invInvErr(err.message);
+  } finally {
+    invInvBusy(false);
+  }
+  if (!ok) return;
+  const newKey = [invSlug(name), invSlug(body.model_no), type].join('||');
+  const uid = invInv.uid, oldKey = it ? it.catKey : '';
+  invInvClose();
+  await invAfterInvChange(uid, oldKey, newKey);
+}
+
+// ---------------------------------------------------------------- inventory modal events
+function invInvOnClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === 'ii-close') invInvClose();
+  else if (act === 'ii-save-edit') invInvSaveEdit();
+  else if (act === 'ii-save-new') invInvSaveNew();
+}
+
+function invInvOnInput(e) {
+  const t = e.target;
+  if (t.dataset.ii === 'filter') { const l = document.getElementById('iviSerList'); if (l) l.innerHTML = invInvSerListHtml(); return; }
+  if (invInv.mode === 'edit' && (t.dataset.ii === 'newsn' || t.dataset.ii === 'qty')) invInvRefresh();
+  else if (invInv.mode === 'new' && t.dataset.ii === 'newsn') invInvNewRefresh();
+}
+
+function invInvOnChange(e) {
+  const t = e.target;
+  if (t.dataset.rmi !== undefined && invInv.lot) {
+    const sn = (invInv.lot.serial_numbers || [])[Number(t.dataset.rmi)];
+    if (sn !== undefined) { if (t.checked) invInv.removed.add(sn); else invInv.removed.delete(sn); }
+    invInvRefresh();
+  } else if (t.dataset.ii === 'lot') {
+    invInv.prefill = invIiVal('newsn');
+    invInvLoadLot(t.value);
+  } else if (t.dataset.ii === 'syncqty' || t.dataset.ii === 'faulty') invInvRefresh();
+  else if (t.dataset.ii === 'ptype') invInvNewRefresh();
 }
 
 if (typeof document !== 'undefined') {
