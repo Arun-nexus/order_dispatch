@@ -346,6 +346,7 @@ function invBuildState(parsed, check, fileName) {
       catKey: m.entry ? m.entry.key : '', matchedBy: m.by, notes: p.notes || []
     };
   });
+  invState.items.forEach(invAutoProductFromSerials);   // serials win over whatever the invoice calls the product
 
   const inv = parsed.invoice;
   invState.inv = { invoice_no: inv.invoice_no || '', invoice_date: inv.invoice_date || '', date_text: inv.invoice_date_text || '',
@@ -382,14 +383,33 @@ function invSyncWiz() {
   wiz.warrantyCharge = invState.warrantyYears > 1 ? (Number(invState.warrantyCharge) || 0) : 0;
 }
 
+function invCatalogEntryForInfo(info) {
+  if (!info || info.state !== 'in_stock' || !info.product_name) return null;
+  const same = c => invSlug(c.product_name) === invSlug(info.product_name) && invSlug(c.model_no) === invSlug(info.model_no || '');
+  return invState.catalog.find(c => same(c) && c.product_type === (info.product_type || 'product')) || invState.catalog.find(same) || null;
+}
+
+// The serial number decides the product (inventory's own name) - the name on the tax invoice is ignored.
+function invAutoProductFromSerials(it) {
+  for (const sn of invParseSerials(it.serialText)) {
+    const hit = invCatalogEntryForInfo(it.serialInfo[sn.toLowerCase()]);
+    if (!hit) continue;
+    if (it.catKey !== hit.key) {
+      it.catKey = hit.key; it.matchedBy = 'serials';
+      const sel = document.querySelector(`select[data-item="${it.uid}"][data-f="product"]`);
+      if (sel) { sel.value = hit.key; const lab = sel.closest('.ivo-f'); if (lab) lab.classList.remove('miss'); }
+      invFillDefaults(it);
+    }
+    return;
+  }
+}
+
 function invSerialRows(it) {
   const sel = invCatalogEntry(it.catKey);
   return invParseSerials(it.serialText).map(sn => {
     const info = it.serialInfo[sn.toLowerCase()];
     if (!info) return { sn, state: 'pending', message: 'Checking…' };
-    if (info.state === 'in_stock' && sel && !(invSlug(info.product_name) === invSlug(sel.product_name) && invSlug(info.model_no) === invSlug(sel.model_no))) {
-      return { sn, state: 'other_product', message: `In stock, but under another product: ${info.product_name}${info.model_no ? ' · ' + info.model_no : ''}` };
-    }
+    // The invoice wording never matters: a serial that is in stock is fine whatever the invoice calls the product.
     return { sn, state: info.state, message: info.message || info.state };
   });
 }
@@ -798,6 +818,7 @@ async function invRecheckSerials(it, force) {
     if (err.message === 'unauthorized' || err.message === 'forbidden') return;
     need.forEach(sn => { it.serialInfo[sn.toLowerCase()] = { state: 'unknown', message: 'Check failed: ' + err.message }; });
   }
+  invAutoProductFromSerials(it);
   invRefreshDerived();
 }
 
@@ -923,10 +944,25 @@ async function invCreateOrder() {
     const invx = { ...invState.inv };
     const payload = {
       customer_id: invState.customerId, customer: {},
-      items: invState.items.map(it => {
+      items: invState.items.flatMap(it => {
         const e = invCatalogEntry(it.catKey);
-        return { product_id: e.product_id, product_name: e.product_name, model_no: e.model_no || '', quantity: Number(it.qty), price: Number(it.price),
-          tax_rate: Number(it.tax) || 0, serial_numbers: invParseSerials(it.serialText) };
+        const mk = (p, qty, sns) => ({ product_id: p.product_id, product_name: p.product_name, model_no: p.model_no || '', product_type: p.product_type || '',
+          quantity: qty, price: Number(it.price), tax_rate: Number(it.tax) || 0, serial_numbers: sns });
+        const sns = invParseSerials(it.serialText);
+        if (!sns.length) return [mk(e, Number(it.qty), [])];
+        // The name on the tax invoice is ignored: each serial is sent under the inventory product it actually belongs to.
+        const groups = new Map();
+        sns.forEach(sn => {
+          // use the exact name / model / type stored on the serial's own inventory lot (what the server matches on)
+          const info = it.serialInfo[sn.toLowerCase()];
+          const p = (info && info.state === 'in_stock' && info.product_name)
+            ? { product_id: info.product_id, product_name: info.product_name, model_no: info.model_no || '', product_type: info.product_type || '' }
+            : { product_id: e.product_id, product_name: e.product_name, model_no: e.model_no || '', product_type: '' };
+          const k = [p.product_name, p.model_no, p.product_type].join('||');
+          if (!groups.has(k)) groups.set(k, { p, sns: [] });
+          groups.get(k).sns.push(sn);
+        });
+        return [...groups.values()].map(g => mk(g.p, g.sns.length, g.sns));
       }),
       payment_mode: invState.paymentMode, payment_details: paymentDetails, reference: invState.reference,
       discount: Number(invState.discount) || 0, warranty_years: invState.warrantyYears,

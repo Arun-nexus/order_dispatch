@@ -933,13 +933,17 @@ class inventory_manager(mongodbclient):
             entries = self.get_data(collection_name=collection_name, query=query)
 
             allocated = []
-            for serial in serial_numbers:
+            _k = lambda s: str(s).strip().lower()   # invoice_check / the order screen ignore case + spaces, so allocation must too
+            for requested in serial_numbers:
+                key = _k(requested)
                 match = next((e for e in entries
-                              if int(e.get("quantity", 0) or 0) > 0 and serial in (e.get("serial_numbers") or [])), None)
+                              if int(e.get("quantity", 0) or 0) > 0 and any(_k(s) == key for s in (e.get("serial_numbers") or []))), None)
                 if not match:
                     variant_note = f" (model {model_no})" if model_no else ""
-                    raise Exception(f"serial number {serial} is not available for product {product_id}{variant_note}")
+                    raise Exception(f"serial number {requested} is not available for product {product_name or product_id}{variant_note}")
 
+                # work with the serial exactly as it is stored in the lot
+                serial = next(s for s in (match.get("serial_numbers") or []) if _k(s) == key)
                 leftover_serials = [s for s in (match.get("serial_numbers") or []) if s != serial]
                 new_quantity = int(match.get("quantity", 0) or 0) - 1
                 lot_update = self._take_lots(match, [serial])
