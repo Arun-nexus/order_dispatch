@@ -72,7 +72,7 @@ def install_service_parts(app, ns):
     ALLOCATION_COLLECTION = ns["ALLOCATION_COLLECTION"]
 
     @app.post("/service_parts/order")
-    def create_part_order(request: PartOrderRequest, user: dict = Depends(require_role("admin", "accounts"))):
+    def create_part_order(request: PartOrderRequest, user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
         recipient = (request.recipient or "").strip()
         if not recipient:
             raise HTTPException(status_code=400, detail="select who the order is for")
