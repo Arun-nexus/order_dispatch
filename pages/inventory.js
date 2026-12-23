@@ -297,16 +297,50 @@ function srRenderObject(obj, hl, hlKind) {
   return html || '<p style="color:var(--text-light);font-size:13px;">Nothing recorded.</p>';
 }
 
+// Cuts a whole lot / order / assembly record down to the part that belongs to one serial or hologram number.
+function srFocus(record, number) {
+  const q = String(number).trim().toLowerCase();
+  const isNumKey = k => /serial|hologram/i.test(k);
+  const same = v => String(v ?? '').trim().toLowerCase() === q;
+  const mentions = (v, k = '') => v && typeof v === 'object'
+    ? Object.entries(v).some(([key, x]) => mentions(x, Array.isArray(v) ? k : key))
+    : isNumKey(k) && same(v);
+  const hasNumbers = v => v && typeof v === 'object' && Object.entries(v).some(([k, x]) => isNumKey(k) || hasNumbers(x));
+  function cut(obj) {
+    // this object is itself the searched unit: everything in it belongs to it
+    if (Object.entries(obj).some(([k, v]) => isNumKey(k) && typeof v !== 'object' && same(v))) return obj;
+    const out = {};
+    let trimmed = false;
+    Object.entries(obj).forEach(([k, v]) => {
+      if (Array.isArray(v)) {
+        const objects = v.some(x => x && typeof x === 'object');
+        if (objects && v.some(hasNumbers)) {
+          out[k] = v.filter(x => mentions(x, k)).map(cut);
+          trimmed = true;
+        } else if (!objects && isNumKey(k)) {
+          out[k] = v.filter(same);
+          trimmed = true;
+        } else out[k] = v;
+      } else out[k] = v && typeof v === 'object' ? cut(v) : v;
+    });
+    // lot / order totals describe all the units, not this one
+    if (trimmed) Object.keys(out).forEach(k => { if (/quantity|total|amount|subtotal/i.test(k)) delete out[k]; });
+    Object.keys(out).forEach(k => { if (Array.isArray(out[k]) && !out[k].length) delete out[k]; });
+    return out;
+  }
+  return cut(record || {});
+}
+
 function renderSerialEventDetail(ev, serial, kind) {
   ensureInvStyles();
-  const full = ev.full || ev.details || {};
+  const full = srFocus(ev.full || ev.details || {}, serial);
   return `
     <button type="button" class="sr-back" style="border:none;background:none;color:var(--primary);cursor:pointer;font-size:13px;margin-bottom:10px;padding:0;">← Back to timeline</button>
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
       <strong style="font-size:15px;"><i class="fa-solid ${SERIAL_EVENT_ICONS[ev.type] || 'fa-circle-dot'}" style="margin-right:6px;color:var(--primary);"></i>${escapeHtmlInv(ev.label)}</strong>
       <small style="color:var(--text-light);">${ev.date ? new Date(ev.date).toLocaleDateString('en-GB') : '-'}</small>
     </div>
-    <p class="iv-hint">${ev.full ? 'Complete record' : 'Summary'} for ${kind === 'hologram' ? 'hologram ' : ''}<strong>${escapeHtmlInv(serial)}</strong>${ev.full ? ' — click any serial or hologram number to open its own history.' : '.'}</p>
+    <p class="iv-hint">${ev.full ? 'Details' : 'Summary'} for only ${kind === 'hologram' ? 'hologram ' : ''}<strong>${escapeHtmlInv(serial)}</strong>${ev.full ? ' — other units of the same record are hidden.' : '.'}</p>
     <div style="max-height:60vh;overflow-y:auto;padding-right:4px;">${srRenderObject(full, serial, kind)}</div>`;
 }
 
