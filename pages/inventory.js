@@ -1597,6 +1597,7 @@ function openViewModal(p) {
   const canSplitSerials = serials.length > 0 && totalBatchQty === serials.length;
   let serialCursor = 0;
   const batchSerials = bv.map(b => {
+    if (Array.isArray(b.hologram_numbers)) return b.hologram_numbers;
     if (Array.isArray(b.serial_numbers)) return b.serial_numbers;
     if (!canSplitSerials) return null;
     const n = Number(b.quantity) || 0;
@@ -1617,7 +1618,7 @@ function openViewModal(p) {
     const detailHtml = bs === null
       ? '<span class="iv-sub">Serial-wise detail of this batch is not available.</span>'
       : bs.length
-        ? `<div class="iv-sub" style="margin-bottom:4px;">${bs.length} serial number(s) arrived in this batch:</div><div class="iv-chips">${chips(bs)}</div>`
+        ? `<div class="iv-sub" style="margin-bottom:4px;">${bs.length} serial / hologram number(s) arrived in this batch:</div><div class="iv-chips">${chips(bs)}</div>`
         : '<span class="iv-sub">No serial numbers recorded for this batch.</span>';
     return `<tr class="iv-batch-row" data-bi="${bi}" style="${dim}border-top:1px solid #e2e8f0;">
       <td style="padding:8px;"><a href="#" class="iv-batch-link" data-bi="${bi}" title="Click to see serial numbers of this batch" style="color:var(--primary);font-weight:600;text-decoration:underline;cursor:pointer;">${dateLabel} <span class="iv-batch-arrow">▸</span></a></td>
@@ -1883,6 +1884,167 @@ function exportHologramLeftoverToExcel(leftover) {
   XLSX.writeFile(wb, `leftover_hologram_numbers_${Date.now()}.xlsx`);
 }
 
+// Single-column spreadsheet for hologram numbers: drag select, fill handle, Excel copy/paste, undo.
+function createHoloSheet(host, onChange) {
+  let cells = [''], a = 0, b = 0, drag = '', fillEnd = 0, history = [];
+  host.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+      <input class="hs-start" placeholder="Start no. e.g. HG-0001" style="flex:1;min-width:120px;padding:6px;">
+      <button type="button" class="hs-auto">Auto-generate</button>
+      <button type="button" class="hs-undo">Undo</button>
+      <button type="button" class="hs-clear">Clear all</button>
+      <input type="file" class="hs-file" accept=".xlsx,.xls,.csv" style="font-size:12px;">
+    </div>
+    <div class="hs-grid" style="max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;user-select:none;"></div>
+    <div class="hs-info" style="font-size:12px;margin-top:4px;"></div>`;
+  const q = c => host.querySelector('.hs-' + c);
+  const grid = q('grid');
+  const range = () => [Math.min(a, b), Math.max(a, b)];
+  const snap = () => { history.push(cells.slice()); if (history.length > 50) history.shift(); };
+  // value `step` places after v: trailing digits count up, otherwise the text repeats
+  const next = (v, step) => {
+    const m = v.match(/^(.*?)(\d+)$/);
+    return m ? m[1] + String(BigInt(m[2]) + BigInt(step)).padStart(m[2].length, '0') : v;
+  };
+  function paint() {
+    const [lo, hi] = range();
+    const seen = {};
+    cells.forEach(v => { if (v) seen[v] = (seen[v] || 0) + 1; });
+    [...grid.children].forEach((row, i) => {
+      const input = row.children[1];
+      if (input.value !== cells[i]) input.value = cells[i];
+      const picked = i >= lo && i <= hi, filling = drag === 'fill' && i > hi && i <= fillEnd;
+      input.style.background = picked || filling ? '#dbeafe' : (seen[cells[i]] > 1 ? '#fef3c7' : '#fff');
+      row.children[2].style.visibility = i === hi ? 'visible' : 'hidden';
+    });
+    const filled = cells.filter(Boolean);
+    const dup = Object.values(seen).filter(n => n > 1).length;
+    q('info').textContent = `${filled.length} of ${cells.length} filled` + (dup ? `, ${dup} repeated (yellow)` : '');
+    onChange(filled);
+  }
+  function build() {
+    grid.innerHTML = cells.map((_, i) => `<div data-i="${i}" style="display:flex;align-items:center;border-bottom:1px solid var(--border);">
+      <span style="width:38px;text-align:center;font-size:11px;">${i + 1}</span>
+      <input autocomplete="off" style="flex:1;min-width:0;border:0;border-radius:0;padding:6px;margin:0;color:#0f172a;">
+      <span class="hs-fill" title="Drag down to fill" style="width:14px;height:14px;margin:0 6px;background:#2563eb;cursor:ns-resize;touch-action:none;"></span></div>`).join('');
+    paint();
+  }
+  const focus = i => grid.children[Math.max(0, Math.min(cells.length - 1, i))].children[1].focus();
+  const rowAt = e => {
+    const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-i]');
+    return row && grid.contains(row) ? Number(row.dataset.i) : null;
+  };
+  const stop = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', stop);
+    const [lo, hi] = range();
+    if (drag === 'fill' && fillEnd > hi) {
+      snap();
+      const n = hi - lo + 1;
+      // one cell: series from it; several cells: repeat the pattern, stepping by the block size
+      for (let i = hi + 1; i <= fillEnd; i++) cells[i] = next(cells[lo + ((i - lo) % n)], Math.floor((i - lo) / n) * n);
+      a = lo; b = fillEnd;
+    }
+    drag = '';
+    paint();
+  };
+  const move = e => {
+    const i = rowAt(e);
+    if (i === null) return;
+    if (drag === 'fill') fillEnd = i; else b = i;
+    paint();
+  };
+  grid.addEventListener('pointerdown', e => {
+    const row = e.target.closest('[data-i]');
+    if (!row) return;
+    const i = Number(row.dataset.i);
+    if (e.target.classList.contains('hs-fill')) { e.preventDefault(); drag = 'fill'; fillEnd = i; }
+    else {
+      drag = 'select';
+      if (e.shiftKey) { e.preventDefault(); b = i; } else a = b = i;
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    paint();
+  });
+  grid.addEventListener('focusin', e => {
+    const i = Number(e.target.closest('[data-i]').dataset.i);
+    if (!drag && (i < range()[0] || i > range()[1])) { a = b = i; paint(); }
+    snap();
+  });
+  grid.addEventListener('input', e => { cells[Number(e.target.closest('[data-i]').dataset.i)] = e.target.value.trim(); paint(); });
+  grid.addEventListener('keydown', e => {
+    const i = Number(e.target.closest('[data-i]').dataset.i), [lo, hi] = range();
+    if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const to = Math.max(0, Math.min(cells.length - 1, i + (e.key === 'ArrowUp' ? -1 : 1)));
+      if (e.shiftKey && e.key !== 'Enter') { b = Math.max(0, Math.min(cells.length - 1, b + (to - i))); paint(); }
+      else { a = b = to; focus(to); paint(); }
+    } else if (e.key === 'Delete' && hi > lo) {
+      e.preventDefault(); snap(); cells.fill('', lo, hi + 1); paint();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault(); undo();
+    }
+  });
+  const onClip = e => {
+    const [lo, hi] = range();
+    if (e.type === 'paste') {
+      const list = e.clipboardData.getData('text').split(/[\s,;]+/).filter(Boolean);
+      if (!list.length) return;
+      e.preventDefault(); snap();
+      list.slice(0, cells.length - lo).forEach((v, k) => { cells[lo + k] = v; });
+      if (list.length > cells.length - lo) alert(`${list.length - (cells.length - lo)} number(s) did not fit. Increase the quantity and paste again.`);
+    } else if (hi > lo) {
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', cells.slice(lo, hi + 1).join('\n'));
+      if (e.type === 'cut') { snap(); cells.fill('', lo, hi + 1); }
+    } else return;
+    paint();
+  };
+  ['copy', 'cut', 'paste'].forEach(t => grid.addEventListener(t, onClip));
+  function undo() {
+    let prev = history.pop();
+    while (prev && prev.join('\n') === cells.join('\n')) prev = history.pop();
+    if (prev) { cells = cells.map((_, i) => prev[i] || ''); paint(); }
+  }
+  q('undo').onclick = undo;
+  q('clear').onclick = () => { snap(); cells.fill(''); paint(); };
+  q('auto').onclick = () => {
+    const start = q('start').value.trim();
+    if (!/\d$/.test(start)) { alert('Enter a start number that ends in digits, e.g. HG-0001'); return; }
+    snap();
+    let k = 0;
+    cells = cells.map(v => v || next(start, k++));   // only empty cells are filled
+    paint();
+  };
+  q('file').onchange = e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    parseSerialsFromFile(file, list => {
+      snap();
+      let k = 0;
+      cells = cells.map(v => v || list[k++] || '');
+      paint();
+      if (k < list.length) alert(`${list.length - k} number(s) did not fit.`);
+    }, msg => alert(msg), { lowercase: false });
+    e.target.value = '';
+  };
+  // Enter in the start box generates, it must not submit the surrounding form
+  q('start').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); q('auto').click(); } };
+  build();
+  return {
+    setRows(n) {
+      n = Math.max(1, Math.min(2000, n || 1));
+      // never silently drop typed numbers when the quantity is lowered; submit checks the count
+      const last = cells.reduce((m, v, i) => (v ? i + 1 : m), 0);
+      n = Math.max(n, last);
+      cells = Array.from({ length: n }, (_, i) => cells[i] || '');
+      a = b = 0;
+      build();
+    }
+  };
+}
+
 function wireHologramControls() {
   const addBtn = document.getElementById('hologramManualAddBtn');
   const manualInput = document.getElementById('hologramManualInput');
@@ -1890,6 +2052,27 @@ function wireHologramControls() {
   const fileInput = document.getElementById('hologramFileInput');
   const preview = document.getElementById('hologramFilePreview');
   if (!addBtn || !fileBtn) return;
+
+  // sheet entry for the units that still have no number
+  document.getElementById('editHoloSheetBox')?.remove();
+  const box = document.createElement('div');
+  box.id = 'editHoloSheetBox';
+  box.style.margin = '8px 0';
+  box.innerHTML = '<button type="button">Open sheet (type / paste / auto-generate)</button><div hidden><div></div><button type="button">Save sheet numbers</button></div>';
+  document.getElementById('editHologramSection').appendChild(box);
+  const openBtn = box.firstElementChild, panel = box.lastElementChild;
+  let values = [];
+  openBtn.onclick = () => {
+    const left = invState.editHologramQuantity - invState.editHolograms.length;
+    if (left < 1) { alert('Every unit already has a hologram number.'); return; }
+    panel.hidden = false; openBtn.hidden = true;
+    createHoloSheet(panel.firstElementChild, v => { values = v; }).setRows(left);
+  };
+  panel.lastElementChild.onclick = async () => {
+    if (!values.length) return;
+    await submitHologramChange({ add: values });
+    values = []; panel.hidden = true; openBtn.hidden = false;
+  };
 
   const newAddBtn = addBtn.cloneNode(true);
   addBtn.parentNode.replaceChild(newAddBtn, addBtn);
@@ -2371,6 +2554,17 @@ function renderPartDetailsStep() {
   const lbl = t => `<label style="font-size:12px;color:var(--text-muted);margin-bottom:-6px;">${t}</label>`;
   body.innerHTML = `
     <form id="partForm" style="display:flex;flex-direction:column;gap:10px;">
+      <input type="hidden" name="existing_id" id="lotExistingId" value="">
+      <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--bg-light);">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+          <input type="checkbox" id="existingToggle"> Add to an existing part
+        </label>
+        <div id="existingPickWrap" style="display:none;margin-top:8px;position:relative;">
+          <input id="existingSearch" autocomplete="off" placeholder="Search part name / product name..." style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;">
+          <div id="existingDropdown" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:200px;overflow-y:auto;background:#fff;color:#0f172a;border:1px solid var(--border);border-radius:8px;z-index:20;"></div>
+        </div>
+        <div id="existingChosen" style="display:none;margin-top:8px;font-size:12px;color:var(--primary-dark);"></div>
+      </div>
       <input name="parent_product_name" placeholder="Product Name (this part belongs to)" required>
       <input name="part_name" placeholder="Part Name" required>
       ${isService ? `<select name="part_category" required>
@@ -2383,7 +2577,9 @@ function renderPartDetailsStep() {
       ${lbl(isService ? 'Warranty Until (required for Warranty type)' : 'Warranty Until (optional)')}
       <input name="warranty_until" type="date">
       <input name="quantity" type="number" min="1" placeholder="Quantity" required>
-      <textarea name="hologram_numbers" rows="2" placeholder="Hologram numbers (optional, one per unit — comma or new line separated)"></textarea>
+      ${lbl('Hologram numbers (optional, one per unit)')}
+      <textarea name="hologram_numbers" hidden></textarea>
+      <div id="partHoloSheet"></div>
       <input name="lot_no" placeholder="Lot No. (optional)">
       ${invoiceInputHTML(true)}
       ${supplierBlockHTML(false)}
@@ -2401,6 +2597,10 @@ function renderPartDetailsStep() {
   initSupplierPicker(partFormEl, false);
   wireInvoiceAutofill(partFormEl);
   wirePaymentBlock(partFormEl, 'partPaymentMode', 'partPaymentHint');
+  wireExistingProductPicker(partFormEl);
+  const holoStore = partFormEl.elements['hologram_numbers'];
+  const sheet = createHoloSheet(document.getElementById('partHoloSheet'), v => { holoStore.value = v.join('\n'); });
+  partFormEl.elements['quantity'].addEventListener('input', e => sheet.setRows(Number(e.target.value)));
 
   document.getElementById('partForm').addEventListener('submit', lockOnce(async e => {
     e.preventDefault();
@@ -2419,6 +2619,7 @@ function renderPartDetailsStep() {
       product_type: addWiz.productType,
       parent_product_name: fd.get('parent_product_name').trim(),
       part_category: category,
+      existing_id: fd.get('existing_id') || '',
       warranty_until: warrantyUntil,
       hologram_numbers: holograms,
       quantity,
@@ -2460,8 +2661,11 @@ function wireExistingProductPicker(form) {
   const dd = form.querySelector('#existingDropdown');
   const chosen = form.querySelector('#existingChosen');
   const idInput = form.querySelector('#lotExistingId');
-  const nameInput = form.querySelector('[name="product_name"]');
-  const modelInput = form.querySelector('[name="model_no"]');
+  const isPart = addWiz.productType === 'spare_parts' || addWiz.productType === 'service_parts';
+  const nameInput = form.querySelector(isPart ? '[name="part_name"]' : '[name="product_name"]');
+  const modelInput = form.querySelector(isPart ? '[name="parent_product_name"]' : '[name="model_no"]');
+  const catInput = form.querySelector('[name="part_category"]');
+  const secondOf = p => (isPart ? p.parent_product_name : p.model_no) || '';
   const type = addWiz.productType;
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -2475,20 +2679,25 @@ function wireExistingProductPicker(form) {
     nameInput.readOnly = false; modelInput.readOnly = false;
     nameInput.style.background = ''; modelInput.style.background = '';
     chosen.style.display = 'none'; chosen.innerHTML = '';
+    if (catInput) { catInput.style.pointerEvents = ''; catInput.tabIndex = 0; catInput.style.background = ''; }
   }
 
   function choose(p) {
     idInput.value = p._id;
     nameInput.value = p.product_name || '';
-    modelInput.value = p.model_no || '';
+    modelInput.value = secondOf(p);
+    if (catInput && p.part_category) {
+      catInput.value = p.part_category;
+      catInput.style.pointerEvents = 'none'; catInput.tabIndex = -1; catInput.style.background = 'var(--bg-hover)';
+    }
     // model is required on the form; an existing entry may have none, so keep it submittable
-    modelInput.required = !!(p.model_no);
+    modelInput.required = !!secondOf(p);
     nameInput.readOnly = true; modelInput.readOnly = true;
     nameInput.style.background = 'var(--bg-hover)'; modelInput.style.background = 'var(--bg-hover)';
     dd.style.display = 'none';
     search.value = '';
     chosen.style.display = 'block';
-    chosen.innerHTML = `Adding to: <strong>${esc(p.product_name)}</strong>${p.model_no ? ' — ' + esc(p.model_no) : ''} (in stock: ${Number(p.quantity) || 0}) ` +
+    chosen.innerHTML = `Adding to: <strong>${esc(p.product_name)}</strong>${secondOf(p) ? ' — ' + esc(secondOf(p)) : ''} (in stock: ${Number(p.quantity) || 0}) ` +
       `<button type="button" id="existingClear" style="border:none;background:none;color:var(--danger-dark);cursor:pointer;font-size:12px;">Change</button>`;
     chosen.querySelector('#existingClear').addEventListener('click', () => { unlock(); search.focus(); renderList(); });
   }
@@ -2496,13 +2705,13 @@ function wireExistingProductPicker(form) {
   function renderList() {
     const q = search.value.trim().toLowerCase();
     const list = candidates().filter(p =>
-      !q || String(p.product_name).toLowerCase().includes(q) || String(p.model_no || '').toLowerCase().includes(q)).slice(0, 50);
+      !q || String(p.product_name).toLowerCase().includes(q) || secondOf(p).toLowerCase().includes(q)).slice(0, 50);
     if (!list.length) {
       dd.innerHTML = `<div style="padding:10px;font-size:12px;color:var(--text-muted);">No existing ${esc(productTypeLabel(type))} found</div>`;
     } else {
       dd.innerHTML = list.map(p => `
         <div class="existing-opt" data-id="${esc(p._id)}" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px;">
-          <strong>${esc(p.product_name)}</strong>${p.model_no ? ` <span style="color:var(--text-muted);">— ${esc(p.model_no)}</span>` : ''}
+          <strong>${esc(p.product_name)}</strong>${secondOf(p) ? ` <span style="color:var(--text-muted);">— ${esc(secondOf(p))}</span>` : ''}${p.purchase_date ? ` <small>(${esc(p.purchase_date)})</small>` : ''}
           <span style="float:right;font-size:11px;color:var(--text-light);">Qty ${Number(p.quantity) || 0}</span>
         </div>`).join('');
       dd.querySelectorAll('.existing-opt').forEach(el => {

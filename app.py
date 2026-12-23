@@ -323,6 +323,7 @@ class ServiceUpdateRequest(BaseModel):
     spare_parts: str = ""
     service_charges: Optional[float] = None
     parts_used: list[ServicePartUsed] = []
+    warranty_type: Optional[str] = None   # "in_warranty" / "out_of_warranty"
 
 
 class ServiceChargeRequest(BaseModel):
@@ -370,6 +371,7 @@ class ServiceReportRequest(BaseModel):
 
 class ServiceApproveRequest(BaseModel):
     service_charges: Optional[float] = None
+    warranty_type: Optional[str] = None
 
 
 class ServiceSendBackRequest(BaseModel):
@@ -3908,6 +3910,8 @@ def delete_service(service_id: str, user: dict = Depends(require_role("admin")))
 def update_service(service_id: str, request: ServiceUpdateRequest, user: dict = Depends(require_role("service_manager", "admin", "accounts"))):
     try:
         db = service_detail(product_id="", serial_no="")
+        if request.warranty_type == "in_warranty":
+            request.service_charges = 0      # never billed under warranty
         db.update_service_status(
             service_status=request.service_status,
             reason=request.reason,
@@ -3920,6 +3924,9 @@ def update_service(service_id: str, request: ServiceUpdateRequest, user: dict = 
             service_charges=request.service_charges,
             parts_used=[p.dict() for p in request.parts_used]
         )
+        if request.warranty_type in ("in_warranty", "out_of_warranty"):
+            db.update_data(collection_name=SERVICE_COLLECTION, query={"service_id": service_id},
+                           update_values={"warranty_type": request.warranty_type})
 
         hologram_mismatch = False
         if request.service_status == "completed" and request.spare_parts_used:
@@ -4307,6 +4314,8 @@ def flow_approve(service_id: str, request: ServiceApproveRequest, user: dict = D
         svc = db._get_one(SERVICE_COLLECTION, service_id)
         if svc.get("status") != "pending_approval":
             raise ServiceFlowError("only a service whose report is waiting for approval can be approved", 409)
+        if request.warranty_type == "in_warranty":
+            request.service_charges = 0      # never billed under warranty
         charges = request.service_charges if request.service_charges is not None else svc.get("service_charges")
         if charges is None or float(charges) < 0:
             raise ServiceFlowError("enter the service charges before approving")
@@ -4317,6 +4326,9 @@ def flow_approve(service_id: str, request: ServiceApproveRequest, user: dict = D
         if parts:
             hologram_mismatch = _swap_faulty_part(service_id, parts)
         db.approve_completion(SERVICE_COLLECTION, service_id, user["username"], request.service_charges)
+        if request.warranty_type in ("in_warranty", "out_of_warranty"):
+            db.update_data(collection_name=SERVICE_COLLECTION, query={"service_id": service_id},
+                           update_values={"warranty_type": request.warranty_type})
 
         _notify([svc.get("technician_alloted")], kind="service_completed", title="Service completed",
                 body=f"{svc.get('product_name') or svc.get('product_id')} (serial {svc.get('serial_no')}) was approved by {user['username']}.",
@@ -5507,6 +5519,32 @@ def _assert_serials_free(serials, product_type, exclude_id=None):
                             detail=f"serial number(s) already exist in inventory: {', '.join(shown[:10])}")
 
 
+def _restock_existing_part(lot, request, holograms, user):
+    """Adds stock into the chosen spare / service part entry and records this arrival as its own batch."""
+    qty = int(request.quantity or 0)
+    if qty < 1:
+        raise HTTPException(status_code=400, detail="quantity must be at least 1")
+    details = {"supplier": request.supplier, "supplier_address": request.supplier_address,
+               "invoice_no": request.invoice_no, "price": request.price or 0, "tax_rate": request.tax_rate}
+    batches = inventory_manager.batches_after_increase(
+        lot, qty, request.purchase_date, request.warranty_until or None, user["username"], source="restock",
+        extra={**details, "lot_no": request.lot_no, "hologram_numbers": holograms, **_batch_payment(request)})
+    # first restock: keep the numbers that were already on file with the original batch
+    if not lot.get("batches") and len(batches) > 1:
+        batches[0]["hologram_numbers"] = list(lot.get("hologram_numbers") or [])
+    values = {**details, "quantity": int(lot.get("quantity", 0) or 0) + qty,
+              "hologram_numbers": list(lot.get("hologram_numbers") or []) + holograms,
+              "batches": batches, "updated_by": user["username"]}
+    if request.lot_no:
+        values["lot_no"] = inventory_manager._merge_lot_numbers(lot.get("lot_no"), [request.lot_no])
+    mongodbclient().database[INVENTORY_COLLECTION].update_one({"_id": lot["_id"]}, {"$set": values})
+    resp = {"message": "stock was added to the existing part"}
+    ledger = _record_purchase_on_customer(request, user)
+    if ledger:
+        resp["ledger"] = ledger
+    return resp
+
+
 @app.post("/inventory/create")
 def create_inventory(request: InventoryRequest, user: dict = Depends(require_role("service_manager", "admin", "accounts", "inventory_manager"))):
     return _run_once("create", user, request, lambda: _create_inventory_impl(request, user))
@@ -5524,7 +5562,9 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
                 raise HTTPException(status_code=404, detail="selected existing product was not found, refresh and try again")
             lot_type = existing_lot.get("product_type") or "product"
             if lot_type in ("spare_parts", "service_parts"):
-                raise HTTPException(status_code=400, detail="Add Existing Product is not available for spare / service parts")
+                # parts: identity comes from the chosen entry, never from the form
+                request.parent_product_name = existing_lot.get("parent_product_name") or request.parent_product_name
+                request.part_category = existing_lot.get("part_category") or request.part_category
             request.product_name = existing_lot.get("product_name") or request.product_name
             request.model_no = existing_lot.get("model_no") or ""
             request.product_type = lot_type
@@ -5568,6 +5608,8 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
             # never to product_type "product" — and the duplicate guard is
             # reserved for that category alone, so parts are always allowed to
             # reuse a hologram number already on file or repeated in this batch.
+            if existing_lot:
+                return _restock_existing_part(existing_lot, request, holograms, user)
             part = inventory_manager(
                 product_name=request.product_name.strip(),
                 quantity=request.quantity,

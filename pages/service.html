@@ -30,6 +30,17 @@
     .table-container tbody tr[data-n]:hover{background:#f8fafc}
     @media (prefers-reduced-motion:reduce){.cards .card.cat-card,.chip{transition:none}.cards .card.cat-card:hover{transform:none}}
   </style>
+  <style>
+    /* service register: wrap text and grow downwards instead of scrolling sideways */
+    .container>main{min-width:0}
+    .table-container table.svc-register{width:100%;min-width:900px !important;table-layout:fixed;border-collapse:collapse}
+    .table-container table.svc-register th,.table-container table.svc-register td{white-space:normal !important;overflow-wrap:anywhere;word-break:normal;vertical-align:top;padding:8px 5px !important;font-size:12px;height:auto;border:1px solid #e2e8f0}
+    .table-container table.svc-register th{font-size:11px;vertical-align:middle}
+    .table-container table.svc-register th:first-child{width:4%}
+    .table-container table.svc-register th:nth-child(3),.table-container table.svc-register th:nth-child(4),.table-container table.svc-register th:nth-child(6),.table-container table.svc-register th:nth-child(7){width:11%}
+    .table-container table.svc-register td span{white-space:normal}
+    .table-container table.svc-register td:last-child button{margin:2px;padding:6px}
+  </style>
   <!-- sidebar scrollbar -->
   <style id="sidebar-scroll-fix">
     .sidebar{max-height:100vh;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.6) transparent}

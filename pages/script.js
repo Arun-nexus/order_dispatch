@@ -330,6 +330,30 @@ function warrantyCellHtml(s) {
   return `<span class="${cls}">${label}</span>${w.manual ? ' <small>(extended)</small>' : ''}`;
 }
 
+// Under / out of warranty choice; under warranty always means charges = 0.
+function wireWarrantyChoice(box, chargesInput, s) {
+  const name = 'wty' + Math.random().toString(36).slice(2);
+  box.innerHTML = `<div style="display:flex;gap:16px;flex-wrap:wrap;margin:8px 0;font-size:13px;">
+    <label><input type="radio" name="${name}" value="in_warranty"> Under Warranty</label>
+    <label><input type="radio" name="${name}" value="out_of_warranty"> Out of Warranty</label></div>`;
+  const sync = () => {
+    const v = box.querySelector('input:checked')?.value || '';
+    const free = v === 'in_warranty';
+    if (free) chargesInput.value = '0';
+    else if (chargesInput.dataset.free === '1') chargesInput.value = '';
+    chargesInput.dataset.free = free ? '1' : '';
+    chargesInput.style.display = v === 'out_of_warranty' ? '' : 'none';
+    return v;
+  };
+  const w = s && computeWarranty(s);
+  const preset = s?.warranty_type || (w ? (w.underWarranty ? 'in_warranty' : 'out_of_warranty') : '');
+  if (preset) box.querySelector(`[value="${preset}"]`).checked = true;
+  chargesInput.dataset.free = '';
+  box.onchange = sync;
+  sync();
+  return () => box.querySelector('input:checked')?.value || '';
+}
+
 function renderServiceTable(services) {
   const tbody = document.querySelector('.table-container tbody');
   tbody.innerHTML = '';
@@ -351,23 +375,54 @@ function renderServiceTable(services) {
         <button class="icon-btn ellipsis-btn"><i class="fa-solid fa-ellipsis"></i></button>`;
     }
 
-    const returnCell = s.status === 'rejected'
-      ? '-'
-      : `<span class="${s.manager_confirmed_return ? 'confirmed' : 'pending'}">${s.manager_confirmed_return ? 'Confirmed' : 'Pending'}</span>`;
+    const small = v => v ? `<br><small style="color:#64748b;">${v}</small>` : '';
+    const info = serviceProductInfo(s);
+    const parts = s.faulty_parts || [];
+    const used = parts.length > 0 || s.spare_parts_used === true;
+    // parts allocated against this service (with hologram / serial numbers), then anything only in the report
+    const shown = new Set();
+    const allocs = svcState.partAllocs.filter(a => a.spare_part?.service_id === s.service_id);
+    const lines = allocs.map(a => {
+      const sp = a.spare_part;
+      const nums = [...(sp.hologram_numbers || []), ...(sp.manual_holograms || [])].map(n => String(n).trim()).filter(Boolean);
+      const detail = nums.map(n => {
+        const f = parts.find(p => String(p.new_hologram_number || '').trim() === n);
+        if (f) shown.add(f);
+        return 'Sr. ' + esc(n) + (f?.old_hologram_number ? ' (old: ' + esc(f.old_hologram_number) + ')' : '');
+      }).join('<br>');
+      const back = a.return_status === 'returned' ? ' (returned)' : '';
+      return esc(sp.part_name || '-') + ' × ' + esc(sp.quantity ?? 1) + back + small(detail || 'Serial not recorded');
+    });
+    parts.filter(p => !shown.has(p)).forEach(p => lines.push(esc(p.part_name) + small([p.new_hologram_number && 'Sr. ' + esc(p.new_hologram_number), p.old_hologram_number && 'Old: ' + esc(p.old_hologram_number)].filter(Boolean).join(', '))));
+    const partCell = lines.length ? lines.join('<br>') : esc(s.spare_parts || '-');
+    // used: from the service report, counted against the allocated quantity
+    const totalQty = allocs.reduce((n, a) => n + (Number(a.spare_part?.quantity) || 1), 0);
+    const usedCell = used
+      ? 'Used' + (shown.size && totalQty ? small(`${shown.size} of ${totalQty} allocated`) : '')
+      : (s.status === 'completed' ? 'Not used' : (allocs.length ? 'Not used yet' : '-'));
+    // return status: from the allocated part records first
+    const back = allocs.filter(a => a.return_status === 'returned').length;
+    const faultyCell = (allocs.length && back === allocs.length) ? '<span class="confirmed">Returned</span>'
+      : s.manager_confirmed_return ? '<span class="confirmed">Return confirmed</span>'
+      : back ? `<span class="pending">Partly returned (${back} of ${allocs.length})</span>`
+      : ((allocs.length || used) && s.status !== 'rejected' ? '<span class="pending">Return pending</span>' : '-');
+    const warrantyCell = s.warranty_type
+      ? (s.warranty_type === 'in_warranty' ? '<span class="delivered">Under Warranty</span>' : '<span class="cancelled">Out of Warranty</span>')
+      : warrantyCellHtml(s);
 
     tr.innerHTML = `
-      <td>${esc(s.company_name || '-')}</td>
-      <td>${serviceProductInfo(s).name}</td>
-      <td>${serviceProductInfo(s).model}</td>
-      <td>${s.serial_no ?? ''}</td>
-      <td><div class="tech">${s.technician_alloted ?? ''}</div></td>
-      <td>${s.issue ?? ''}</td>
-      <td>${(s.location || 'indoor') === 'outdoor' ? 'Field' : 'Inhouse'}${s.address ? '<br><small style="color:#64748b;">' + esc(s.address) + '</small>' : ''}</td>
-      <td>${warrantyCellHtml(s)}</td>
+      <td>${tbody.children.length + 1}</td>
+      <td>${s.created_at ? new Date(s.created_at).toLocaleDateString('en-GB') : '-'}${small(s.created_by ? 'By ' + esc(s.created_by) : '')}</td>
+      <td>${esc(s.company_name || '-')}${small(esc(s.address || ''))}${small((s.location || 'indoor') === 'outdoor' ? 'Field' : 'Inhouse')}</td>
+      <td>${esc(info.name)}${small(esc(info.model))}${small(s.serial_no ? 'Sr. ' + esc(s.serial_no) : '')}</td>
+      <td>${warrantyCell}</td>
+      <td>${esc(s.issue || '-')}</td>
+      <td>${partCell}</td>
+      <td>${esc(s.technician_alloted || '-')}</td>
+      <td>${usedCell}</td>
       <td><span class="${statusBadge(s.status)}">${(s.status ?? '').replace('_', ' ')}</span></td>
-      <td>${returnCell}</td>
-      <td>${s.created_by ?? ''}</td>
-      <td>${s.created_at ? new Date(s.created_at).toLocaleDateString('en-GB') : '-'}</td>
+      <td>${faultyCell}</td>
+      <td>${s.service_charges != null ? '₹' + esc(s.service_charges) : '-'}</td>
       <td>${actionsHtml}</td>`;
     tbody.appendChild(tr);
   });
@@ -504,6 +559,7 @@ function openReasonModal(s) {
 }
 
 async function openStatusModal(s) {
+  document.querySelector('#statusModal form')?._setWarranty?.(s);
   svcState.activeServiceId = s.service_id;
   const modal = document.getElementById('statusModal');
   if (!modal) return;
@@ -585,6 +641,7 @@ async function openReviewModal(s) {
         </table>` : ''}
       <div id="rvPhotos" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;color:#94a3b8;font-size:13px;">Loading photos...</div>
       <label style="display:block;font-size:13px;font-weight:600;margin:10px 0 4px;">Service charges (₹) *</label>
+      <div id="rvWarranty"></div>
       <input id="rvCharges" type="number" min="0" step="0.01" value="${s.service_charges != null ? esc(s.service_charges) : ''}" placeholder="Enter the service charges" style="width:100%;padding:10px;border:1px solid #e2e8f0;border-radius:8px;box-sizing:border-box;">
       <div id="rvBack" style="display:none;margin-top:10px;">
         <label style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;">Reason for sending back *</label>
@@ -600,6 +657,7 @@ async function openReviewModal(s) {
   wrap.addEventListener('click', e => { if (e.target === wrap) closeReviewModal(); });
   wrap.querySelector('#rvClose').addEventListener('click', closeReviewModal);
 
+  wrap._warranty = wireWarrantyChoice(wrap.querySelector('#rvWarranty'), wrap.querySelector('#rvCharges'), s);
   const err = m => { wrap.querySelector('#rvErr').textContent = m || ''; };
   wrap.querySelector('#rvApprove').addEventListener('click', () => approveReport(s, wrap, err));
   wrap.querySelector('#rvSendBack').addEventListener('click', () => sendBackReport(s, wrap, err));
@@ -623,7 +681,9 @@ async function approveReport(s, wrap, err) {
   err('');
   const raw = wrap.querySelector('#rvCharges').value.trim();
   const charges = raw === '' ? null : Number(raw);
-  if (charges === null && s.service_charges == null) { err('Enter the service charges before approving.'); return; }
+  const warrantyType = wrap._warranty();
+  if (!warrantyType) { err('Select Under Warranty or Out of Warranty.'); return; }
+  if (charges === null && (warrantyType === 'out_of_warranty' || s.service_charges == null)) { err('Enter the service charges before approving.'); return; }
   if (charges !== null && (!isFinite(charges) || charges < 0)) { err('Service charges must be a valid amount.'); return; }
   const spare = s.spare_needed === true;
   if (!confirm(spare ? 'Confirm that the faulty part(s) have been returned? The service will be marked completed.' : 'Approve this report? The service will be marked completed.')) return;
@@ -632,7 +692,7 @@ async function approveReport(s, wrap, err) {
   btn.disabled = true;
   try {
     const res = await apiFetch(`/service/approve_completion/${encodeURIComponent(s.service_id)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_charges: charges })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_charges: charges, warranty_type: warrantyType })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not approve');
@@ -1014,6 +1074,12 @@ function wireModals() {
     };
     window.setStatusAllocParts = parts => { allocParts = parts || []; renderAlloc(); };
 
+    const wtyBox = document.createElement('div');
+    const chargesEl = statusForm.querySelector('.service-charges-input');
+    chargesEl.before(wtyBox);
+    let getWarranty = wireWarrantyChoice(wtyBox, chargesEl, null);
+    statusForm._setWarranty = svc => { chargesEl.value = ''; getWarranty = wireWarrantyChoice(wtyBox, chargesEl, svc); };
+
     statusForm.addEventListener('submit', async e => {
       e.preventDefault();
       const select = statusForm.querySelector('select');
@@ -1069,6 +1135,10 @@ function wireModals() {
         alert('Spare part used must be written before marking the service as Completed.');
         return;
       }
+      if (service_status === 'completed' && !getWarranty()) {
+        alert('Select Under Warranty or Out of Warranty.');
+        return;
+      }
       if (service_status === 'completed' && (chargesBox.value === '' || Number(chargesBox.value) < 0)) {
         alert('Service charges must be entered before marking the service as Completed.');
         return;
@@ -1084,7 +1154,8 @@ function wireModals() {
         spare_parts,
         spare_parts_used: sendUsed,
         parts_used,
-        service_charges: chargesBox.value !== '' ? Number(chargesBox.value) : null
+        service_charges: service_status === 'completed' && chargesBox.value !== '' ? Number(chargesBox.value) : null,
+        warranty_type: service_status === 'completed' ? getWarranty() : null
       };
 
       try {
@@ -1115,7 +1186,7 @@ function wireModals() {
 let svcView = 'services';
 let svcSearch = '';
 
-const SVC_HEAD = ['Company', 'Product Name', 'Model No.', 'Serial No.', 'Technician', 'Issue', 'Location', 'Warranty', 'Status', 'Return Approval', 'Created By', 'Listed On', 'Actions'];
+const SVC_HEAD = ['S.No', 'Date', 'Customer / Dealer Details', 'Product, Model with Sr. No.', 'Under Warranty / Or Not', 'Complaint in Machine', 'Part Required with Serial No.', 'Attended By', 'Part Used Or Not', 'Status', 'Faulty Part Status', 'Charges', 'Actions'];
 const instMeS = () => (typeof getUsername === 'function' ? (getUsername() || '') : '');
 const instIsRequest = i => !i.technician_id && !!i.requested_by && i.requested_by !== instMeS() && i.status !== 'completed';
 async function approveInstallRequest(i) {
@@ -1506,6 +1577,7 @@ function renderChipsS() {
 function renderMain() {
   const v = SVC_VIEWS[svcView];
   const head = document.getElementById('mainHead');
+  head.closest('table').classList.toggle('svc-register', svcView === 'services');
   if (svcView === 'services') {
     head.innerHTML = `<tr>${SVC_HEAD.map(c => `<th>${c}</th>`).join('')}</tr>`;
     syncFilters();
