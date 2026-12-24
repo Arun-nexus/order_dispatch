@@ -5976,6 +5976,49 @@ def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest,
     return {"message": "receiving entry updated"}
 
 
+@app.get("/service_parts/part_usage")
+def part_usage(name: str, parent: str = "",
+               user: dict = Depends(require_role("admin", "accounts", "service_manager", "inventory_manager"))):
+    """Everywhere one part shows up outside orders and ABM transfers: service jobs, allocations, faulty stock."""
+    rx = {"$regex": rf"^\s*{re.escape(name.strip())}\s*$", "$options": "i"}
+    same = lambda a, b: str(a or "").strip().lower() == str(b or "").strip().lower()
+    events = []
+
+    for s in service_detail().get_data(collection_name=SERVICE_COLLECTION, query={
+            "$or": [{"parts_used.part_name": rx}, {"faulty_parts.part_name": rx}]}):
+        if parent and s.get("product_name") and not same(s.get("product_name"), parent):
+            continue
+        for key, kind in (("parts_used", "Used in service"), ("faulty_parts", "Reported faulty")):
+            for p in s.get(key) or []:
+                if same(p.get("part_name"), name):
+                    events.append({"kind": kind, "ref": s.get("service_id"), "date": s.get("created_at"), "quantity": 1,
+                                   "to": s.get("company_name"), "status": s.get("service_status"),
+                                   "detail": {**p, "serial_no": s.get("serial_no"), "product_name": s.get("product_name")}})
+
+    for a in allocation_manager().get_data(collection_name=ALLOCATION_COLLECTION, query={
+            "$or": [{"spare_part.part_name": rx}, {"items.product_name": rx}]}):
+        sp = a.get("spare_part") or {}
+        found = [sp] if same(sp.get("part_name"), name) else [
+            i for i in a.get("items") or [] if same(i.get("product_name"), name)
+            and (not parent or not i.get("parent_product_name") or same(i.get("parent_product_name"), parent))]
+        for i in found:
+            events.append({"kind": "Allocation", "ref": a.get("allocation_id"), "date": a.get("allotment_date"),
+                           "quantity": i.get("quantity") or 1, "to": a.get("allocated_by"),
+                           "status": a.get("return_status"),
+                           "detail": {**i, "allocation_type": a.get("allocation_type"), "dispatch": a.get("dispatch")}})
+
+    for lot in inventory_manager().get_data(collection_name=INVENTORY_COLLECTION,
+                                            query={"product_name": rx, "product_type": "damaged"}):
+        events.append({"kind": "Damaged stock", "ref": lot.get("product_id"), "date": lot.get("purchase_date"),
+                       "quantity": lot.get("quantity"), "to": "", "status": "damaged",
+                       "detail": {"reason": lot.get("reason")}})
+
+    for e in events:   # image blobs are too large for a history list
+        if isinstance(e["detail"].get("dispatch"), dict):
+            e["detail"]["dispatch"] = {k: v for k, v in e["detail"]["dispatch"].items() if k != "image"}
+    return {"message": "part usage", "dataset": _record_for_view(events)}
+
+
 @app.post("/inventory/delete/{item_id}")
 def delete_product(item_id: str, user: dict = Depends(require_role("admin"))):
     return _run_once("delete:" + item_id, user, {"id": item_id}, lambda: _delete_product_impl(item_id))

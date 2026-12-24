@@ -283,10 +283,11 @@ async function renderPart(lots) {
     const info = spFacts([['Category', typeCell(p)], ['Belongs to', spEsc(p.parent_product_name || '—')], ['Model no.', spEsc(p.model_no || '—')],
       ['Product ID', spEsc(spKey(p.product_id) || '—')], ['In stock now', spStockPill(spSum(lots))]]);
     const acts = spCanEdit() ? `<div class="wf-acts" style="margin-bottom:8px;"><button type="button" class="sp-act demo" id="wfAdd"><i class="fa-solid fa-plus"></i> Add stock</button><button type="button" class="sp-act abm" id="wfEdit"><i class="fa-solid fa-pen"></i> Edit part</button></div>` : '';
-    target.innerHTML = spStep(3, 'Part details and receiving dates', info + acts + spOptions(dates.map(([k, l]) => {
+    target.innerHTML = spStep(3, 'Part details and receiving dates', info + '<div class="wf-acts" style="margin-bottom:8px;"><button type="button" class="sp-act order" id="wfHistory"><i class="fa-solid fa-clock-rotate-left"></i> Full history</button></div>' + acts + spOptions(dates.map(([k, l]) => {
       const who = [...new Set(l.map(r => r.supplier).filter(Boolean))].join(', ') || 'Supplier not recorded';
       return [k, spDayLabel(k), `${spReceivedText(l)}, from ${spEsc(who)}. In stock:`, l.reduce((t, r) => t + r.left, 0)];
     }), 'date'));
+    target.querySelector('#wfHistory').addEventListener('click', () => openPartHistory(lots, receipts));
     target.querySelector('#wfAdd')?.addEventListener('click', () => openAddPart(lots[lots.length - 1]));
     target.querySelector('#wfEdit')?.addEventListener('click', () => openEditPart(lots));
   } else {
@@ -975,4 +976,218 @@ async function openInventoryHistory(group) {
   c.querySelector('#ihExpI').addEventListener('click', () => data && spCsv(['Item', 'Belongs To', 'Type', 'Started With', 'Orders', 'Demo', 'To ABM', 'Current'], data.products.map(r => [r.product_name, r.parent_product_name, spTypeName(r.product_type), r.started, r.orders, r.demos, r.abm, r.current]), 'inventory_history_by_item.csv'));
   c.querySelector('#ihExpM').addEventListener('click', async () => spCsv(spMoveHead, (await spLoadMovements()).map(spMoveRow), 'inventory_history_all_movements.csv'));
   load();
+}
+
+// Add / edit / delete
+const spCanEdit = () => ['admin', 'accounts', 'service_manager', 'inventory_manager'].includes(spRole());
+const spCanDelete = () => spRole() === 'admin';
+const spList = v => String(v || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+const spToday = () => new Date().toLocaleDateString('en-CA');
+
+function spForm({ title, fields, save, onSave, extra }) {
+  const c = openModal(`${modalHead(spEsc(title))}
+    ${fields.map(f => {
+      const [id, label, value = '', type = 'text', options] = f;
+      const input = type === 'select' ? `<select id="f_${id}">${options.map(([v, t]) => `<option value="${v}"${v === value ? ' selected' : ''}>${t}</option>`).join('')}</select>`
+        : type === 'area' ? `<textarea id="f_${id}" rows="2" placeholder="One per line or comma separated"></textarea>`
+          : `<input id="f_${id}" type="${type}" value="${spEsc(value)}">`;
+      return `<div class="sp-fld"><label>${label}</label>${input}</div>`;
+    }).join('')}${extra || ''}
+    <div class="sp-err" id="f_err"></div>
+    <div class="sp-btns"><button type="button" class="sp-cancel sp-close">Cancel</button><button type="button" class="sp-go" id="f_go">${save}</button></div>`);
+  const btn = c.querySelector('#f_go');
+  btn.addEventListener('click', async () => {
+    const v = {};
+    fields.forEach(([id]) => { v[id] = c.querySelector(`#f_${id}`).value.trim(); });
+    btn.disabled = true;
+    try {
+      const msg = await onSave(v, c);
+      closeModal();
+      showResponseModal('Saved', msg, true);
+      await Promise.all([loadParts(), loadActivity()]);
+    } catch (e) {
+      c.querySelector('#f_err').textContent = e.message;
+      btn.disabled = false;
+    }
+  });
+}
+
+function spNeed(v, ids) {
+  const missing = ids.filter(([k]) => !v[k]).map(([, label]) => label);
+  if (missing.length) throw new Error(`Please fill: ${missing.join(', ')}.`);
+}
+
+function spWhole(value, label, min) {
+  const n = Number(value);
+  if (value === '' || !Number.isInteger(n) || n < min) throw new Error(`${label} must be a whole number, ${min} or more.`);
+  return n;
+}
+
+// lot given = add stock into that existing part
+function openAddPart(lot) {
+  const identity = lot ? [] : [
+    ['type', 'Category', 'service_parts', 'select', [['service_parts', 'Service part'], ['accessories', 'Accessory']]],
+    ['name', 'Part name *'], ['parent', 'Belongs to product (service part)'], ['model', 'Model no. (accessory)'],
+    ['pid', 'Product ID (accessory)'], ['category', 'Part type (service part)', 'purchase', 'select', [['purchase', 'Purchase'], ['warranty', 'Warranty']]]];
+  spForm({
+    title: lot ? `Add stock: ${lot.product_name}` : 'Add part', save: lot ? 'Add stock' : 'Add part',
+    fields: [...identity, ['qty', 'Quantity received *', '1', 'number'], ['date', 'Received date *', spToday(), 'date'],
+      ['supplier', 'Company *'], ['invoice', 'Invoice no. *'], ['price', 'Price per unit', '', 'number'], ['tax', 'Tax % (whole number)', '0', 'number'],
+      ['lotNo', 'Lot no.'], ['warranty', 'Warranty until', '', 'date'], ['units', 'Hologram / serial numbers', '', 'area'],
+      ['pay', 'Payment (adds to the company ledger)', '', 'select', [['', 'Do not record'], ['paid', 'Paid'], ['partial', 'Partial'], ['credit', 'Credit']]],
+      ['paid', 'Amount paid now (partial)', '', 'number'], ['days', 'Credit days (partial or credit)', '', 'number']],
+    onSave: async v => {
+      const type = lot ? lot.product_type : v.type;
+      const acc = type === 'accessories';
+      if (!lot) spNeed(v, [['name', 'Part name'], ...(acc ? [] : [['parent', 'Belongs to product']])]);
+      spNeed(v, [['date', 'Received date'], ['supplier', 'Company'], ['invoice', 'Invoice no.']]);
+      const qty = spWhole(v.qty, 'Quantity', 1);
+      const units = spList(v.units);
+      await postJson('/inventory/create', {
+        existing_id: lot ? lot._id : '', product_type: type,
+        product_name: lot ? lot.product_name : v.name,
+        parent_product_name: lot ? (lot.parent_product_name || '') : (acc ? '' : v.parent),
+        model_no: lot ? (lot.model_no || '') : (acc ? v.model : ''),
+        product_id: lot ? (lot.product_id || '') : (acc ? v.pid : ''),
+        part_category: lot ? (lot.part_category || '') : (acc ? '' : v.category),
+        quantity: qty, purchase_date: v.date, supplier: v.supplier, invoice_no: v.invoice, price: v.price || '0',
+        tax_rate: spWhole(v.tax || '0', 'Tax %', 0), lot_no: v.lotNo, warranty_until: v.warranty,
+        serial_numbers: acc ? units : [], hologram_numbers: acc ? [] : units,
+        payment_mode: v.pay, paid_amount: Number(v.paid) || 0, credit_days: Number(v.days) || 0
+      });
+      return `${qty} unit(s) added.`;
+    }
+  });
+}
+
+// name / product / model apply to every stock entry of this part
+function openEditPart(lots) {
+  const p = lots[0];
+  const acc = spIsAcc(p);
+  spForm({
+    title: 'Edit part', save: 'Save changes',
+    fields: [['product_name', 'Part name *', p.product_name],
+      acc ? ['model_no', 'Model no.', p.model_no || ''] : ['parent_product_name', 'Belongs to product *', p.parent_product_name || ''],
+      ...(acc ? [] : [['part_category', 'Part type', p.part_category || 'purchase', 'select', [['purchase', 'Purchase'], ['warranty', 'Warranty']]]])],
+    onSave: async v => {
+      spNeed(v, [['product_name', 'Part name'], ...(acc ? [] : [['parent_product_name', 'Belongs to product']])]);
+      for (const lot of lots) await postJson(`/inventory/update/${lot._id}`, { updated_values: v });
+      spState.path = { model: null, part: null, date: null };
+      return 'Part details updated.';
+    }
+  });
+}
+
+function openEditStock(lot, full) {
+  const acc = spIsAcc(lot);
+  const units = (acc ? full.serial_numbers : full.hologram_numbers) || [];
+  spForm({
+    title: `Edit stock: ${lot.product_name}`, save: 'Save changes',
+    fields: [['qty', 'Quantity in stock *', String(spQty(lot)), 'number'],
+      ['added', 'Date the extra units arrived (only if you increase quantity)', '', 'date'],
+      ['warranty', 'Warranty until', spBucket(full.warranty_until, 'day') === 'unknown' ? '' : spBucket(full.warranty_until, 'day'), 'date'],
+      ['add', `Add ${acc ? 'serial' : 'hologram'} numbers`, '', 'area']],
+    extra: units.length ? `<div class="sp-fld"><label>Tick numbers to remove</label><div class="sp-units">${units.map(u => `<label><input type="checkbox" class="f_rm" value="${spEsc(u)}"> ${spEsc(u)}</label>`).join('')}</div></div>` : '',
+    onSave: async (v, c) => {
+      const qty = spWhole(v.qty, 'Quantity', 1);
+      const more = qty > spQty(lot);
+      if (more && !v.added) throw new Error('Enter the date the extra units arrived.');
+      const removed = [...c.querySelectorAll('.f_rm:checked')].map(x => x.value);
+      const res = await postJson(`/inventory/update/${lot._id}`, {
+        updated_values: { quantity: qty, warranty_until: v.warranty },
+        batch_received_date: more ? v.added : null,
+        [acc ? 'new_serial_numbers' : 'new_hologram_numbers']: spList(v.add),
+        [acc ? 'remove_serial_numbers' : 'remove_hologram_numbers']: removed
+      });
+      const extra = (res.hologram_leftover || []).join(', ');
+      return extra ? `Saved. These numbers did not fit in the quantity and were not added: ${extra}` : 'Stock updated.';
+    }
+  });
+}
+
+function openEditReceipt(r) {
+  spForm({
+    title: `Edit receiving: ${r.lot.product_name}`, save: 'Save changes',
+    fields: [['received_date', 'Received date *', r.day === 'unknown' ? '' : r.day, 'date'],
+      ['quantity', 'Quantity received *', String(r.received ?? r.left), 'number'],
+      ['supplier', 'Company', r.supplier || ''], ['invoice_no', 'Invoice no.', r.invoice || ''],
+      ['price', 'Price per unit', r.price ?? '', 'number'], ['tax_rate', 'Tax %', r.tax ?? '0', 'number'], ['lot_no', 'Lot no.', r.lotNo || '']],
+    onSave: async v => {
+      spNeed(v, [['received_date', 'Received date']]);
+      await postJson(`/inventory/batch/${r.lot._id}/${r.batchId}`, { ...v, quantity: spWhole(v.quantity, 'Quantity', 1), tax_rate: Number(v.tax_rate) || 0 });
+      spState.path.date = v.received_date;
+      return 'Receiving entry updated.';
+    }
+  });
+}
+
+function openDeleteStock(lot) {
+  spForm({
+    title: 'Delete stock entry', save: 'Delete entry', fields: [],
+    extra: `<div class="sp-note">This permanently deletes the entry for <strong>${spEsc(lot.product_name)}</strong>: ${spQty(lot)} unit(s) and all its receiving history.</div>`,
+    onSave: async () => {
+      await postJson(`/inventory/delete/${lot._id}`, {});
+      return 'Stock entry deleted.';
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('addPartBtn');
+  b.hidden = !spCanEdit();
+  b.addEventListener('click', () => openAddPart());
+});
+
+// every record for one part, newest first
+async function openPartHistory(lots, receipts) {
+  const p = lots[0];
+  const c = openModal('<div class="sp-note">Loading history...</div>', '1000px');
+  const same = x => x.product_name === p.product_name && (x.parent_product_name || '') === (p.parent_product_name || '') && x.product_type === p.product_type;
+  const moves = (await spLoadMovements()).filter(same);
+  let usage = [], failed = false;
+  try {
+    const res = await apiFetch(`/service_parts/part_usage?${new URLSearchParams({ name: p.product_name, parent: p.parent_product_name || '' })}`);
+    if (res.ok) usage = (await res.json()).dataset || [];
+    else failed = true;
+  } catch (e) {
+    failed = true;
+  }
+  const listed = new Set(moves.map(m => String(m.ref)));
+  const events = [
+    ...receipts.map(r => ({ kind: 'Received', date: r.day === 'unknown' ? '' : r.day, qty: r.received ?? '—', to: r.supplier || '', ref: r.invoice || '', status: `${r.left} in stock`,
+      detail: { company: r.supplier, invoice_no: r.invoice, price: r.price, tax_rate: r.tax, lot_no: r.lotNo, numbers: r.units } })),
+    ...moves.map(m => ({ kind: m.kind === 'ABM' ? 'ABM transfer' : m.kind, date: m.date, qty: m.quantity, to: m.customer ? `${m.to} (${m.customer})` : m.to, ref: m.ref, status: m.status, move: m })),
+    // a demo that came back gets its own line
+    ...moves.filter(m => m.kind === 'Demo' && m.src.detail && m.src.detail.returned_on).map(m => ({ kind: 'Demo returned', date: m.src.detail.returned_on, qty: m.quantity, to: m.to, ref: m.ref, status: 'returned', move: m })),
+    ...usage.filter(u => u.kind !== 'Allocation' || !listed.has(String(u.ref)))
+      .map(u => ({ kind: u.kind, date: u.date, qty: u.quantity, to: u.to || '', ref: u.ref, status: u.status, detail: u.detail }))
+  ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  const show = () => {
+    c.style.width = '1000px';
+    c.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div><h3>History: ${spEsc(p.product_name)}</h3><p style="font-size:13px;color:#64748b;">${spEsc(p.parent_product_name || p.model_no || '')}</p></div>
+        <div style="display:flex;gap:8px;align-items:center;">${spExportBtn('phExport')}${spCloseBtn}</div></div>
+      ${failed ? '<div class="sp-note" style="color:#d62828;">Service, allocation and damaged records could not be loaded. Check that the new app.py is running.</div>' : ''}
+      <div class="sp-fld"><label>Show</label><select id="phKind"><option value="">Everything (${events.length})</option>${[...new Set(events.map(e => e.kind))].map(k => `<option>${k}</option>`).join('')}</select></div>
+      <div id="phBody"></div>`;
+    const current = () => events.filter(e => !c.querySelector('#phKind').value || e.kind === c.querySelector('#phKind').value);
+    const paint = () => {
+      const rows = current();
+      const body = rows.length ? rows.map((e, i) => `<tr data-i="${i}" style="border-top:1px solid #e2e8f0;cursor:pointer;">${spTd(spDate(e.date))}${spTd(`<strong>${e.kind}</strong>`)}${spTd(spEsc(e.qty))}${spTd(spEsc(e.to || '—'))}${spTd(spEsc(e.ref || '—'))}${spTd(spEsc(e.status || '—'))}</tr>`).join('')
+        : '<tr><td colspan="6" style="text-align:center;padding:20px;">No history yet.</td></tr>';
+      c.querySelector('#phBody').innerHTML = spTable(['Date', 'What happened', 'Qty', 'From / to', 'Reference / invoice', 'Status'], body);
+      c.querySelectorAll('#phBody tr[data-i]').forEach(tr => tr.addEventListener('click', () => {
+        const e = rows[Number(tr.dataset.i)];
+        if (e.move) openMoveDetail(e.move, show);
+        else openDetailModal({ title: e.kind, sub: p.product_name, sections: [['Details', e.detail]], file: `${spSlug(e.kind)}_${spSlug(p.product_name)}`, back: show });
+      }));
+    };
+    c.querySelectorAll('.sp-close').forEach(x => x.addEventListener('click', closeModal));
+    c.querySelector('#phKind').addEventListener('change', paint);
+    c.querySelector('#phExport').addEventListener('click', () => spCsv(['Date', 'What happened', 'Qty', 'From / To', 'Reference / Invoice', 'Status'],
+      current().map(e => [spPlainDate(e.date), e.kind, e.qty, e.to, e.ref, e.status]), `history_${spSlug(p.product_name)}.csv`));
+    paint();
+  };
+  show();
 }
