@@ -5927,6 +5927,55 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
         raise HTTPException(status_code=500, detail="inventory cannot be updated")
 
 
+class BatchUpdateRequest(BaseModel):
+    received_date: str
+    quantity: int
+    supplier: str = ""
+    invoice_no: str = ""
+    lot_no: str = ""
+    price: str = ""
+    tax_rate: float = 0
+
+
+@app.post("/inventory/batch/{item_id}/{batch_id}")
+def update_batch(item_id: str, batch_id: str, request: BatchUpdateRequest,
+                 user: dict = Depends(require_role("service_manager", "admin", "accounts", "inventory_manager"))):
+    """Corrects one receiving entry of a lot. Stock quantity and payment records are not changed."""
+    return _run_once(f"batch:{item_id}:{batch_id}", user, request,
+                     lambda: _update_batch_impl(item_id, batch_id, request, user))
+
+
+def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest, user: dict):
+    lot = _find_lot(item_id)
+    if not lot:
+        raise HTTPException(status_code=404, detail="stock entry not found")
+    received = inventory_manager._ymd(request.received_date)
+    # +1 day tolerance so an Indian 'today' is never rejected by the UTC clock
+    if not received or received > (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d"):
+        raise HTTPException(status_code=400, detail="enter a valid received date, not in the future")
+    current = next((b for b in inventory_manager.batches_view(lot) if b.get("batch_id") == batch_id), None)
+    if not current or batch_id == "untracked":
+        raise HTTPException(status_code=404, detail="receiving entry not found, refresh and try again")
+    if request.quantity < max(current["in_stock"], 1):
+        raise HTTPException(status_code=400, detail=f"quantity received cannot be less than the {current['in_stock']} still in stock")
+
+    batches = [dict(b) for b in (lot.get("batches") or [])]
+    if batches:
+        batch = next(b for b in batches if b.get("batch_id") == batch_id)
+    else:   # old lot with no saved history: create its first record now
+        batches = inventory_manager.first_batch(lot)
+        batch = batches[0]
+    details = {"supplier": request.supplier.strip(), "invoice_no": request.invoice_no.strip(),
+               "lot_no": request.lot_no.strip(), "price": request.price.strip(), "tax_rate": request.tax_rate}
+    batch.update(details, received_date=received, quantity=request.quantity)
+
+    values = {"batches": batches, "updated_by": user["username"]}
+    if len(batches) == 1:   # the lot itself shows the same details in lists and exports
+        values.update(details, purchase_date=received)
+    mongodbclient().database[INVENTORY_COLLECTION].update_one({"_id": lot["_id"]}, {"$set": values})
+    return {"message": "receiving entry updated"}
+
+
 @app.post("/inventory/delete/{item_id}")
 def delete_product(item_id: str, user: dict = Depends(require_role("admin"))):
     return _run_once("delete:" + item_id, user, {"id": item_id}, lambda: _delete_product_impl(item_id))

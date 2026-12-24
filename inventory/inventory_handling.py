@@ -119,6 +119,17 @@ class inventory_manager(mongodbclient):
         return batches
 
     @staticmethod
+    def first_batch(doc):
+        """Batch for the units a new lot starts with, so the received quantity survives later stock-outs."""
+        batches = inventory_manager.batches_after_increase(
+            {}, doc.get("quantity"), doc.get("purchase_date"), doc.get("warranty_until"),
+            doc.get("created_by"), source="new",
+            extra={k: doc.get(k) for k in ("supplier", "supplier_address", "invoice_no", "lot_no", "price", "tax_rate")})
+        for key in ("serial_numbers", "hologram_numbers"):
+            batches[0][key] = list(doc.get(key) or [])
+        return batches
+
+    @staticmethod
     def batches_view(lot):
         """Per-batch picture for the View screen: how much arrived, how much of it is still in stock
         (stock leaves oldest-first, so what is left is assigned newest batch first) and the warranty left."""
@@ -184,6 +195,8 @@ class inventory_manager(mongodbclient):
                 product_dic["parent_product_name"] = self.parent_product_name
                 product_dic["part_category"] = self.part_category
                 product_dic["hologram_numbers"] = self.hologram_numbers
+            if self.product_type in ("service_parts", "accessories") and int(self.quantity or 0) > 0:
+                product_dic["batches"] = self.first_batch(product_dic)
             product = super().add(collection_name=collection_name, dictionary=product_dic)
             logging.info("product added successfully")
             return product
@@ -1201,7 +1214,10 @@ class inventory_manager(mongodbclient):
                     self.update_data(
                         collection_name=collection_name,
                         query={"_id": ObjectId(entry["_id"])},
-                        update_values={"quantity": new_quantity}
+                        update_values={"quantity": new_quantity, "batches": self.batches_after_increase(
+                            entry, quantity, purchase_date, source="shipment",
+                            extra={"supplier": supplier, "invoice_no": invoice_no, "lot_no": lot_no,
+                                   "price": entry.get("price"), "tax_rate": entry.get("tax_rate")})}
                     )
                     logging.info(f"merged {quantity} unit(s) of '{part_name}' into existing {product_type} entry")
                     results.append({"part_name": part_name, "mode": "merged", "quantity_added": quantity})
@@ -1225,6 +1241,7 @@ class inventory_manager(mongodbclient):
                         "part_category": part_category,
                         "warranty_until": warranty_until,
                     }
+                    product_dic["batches"] = self.first_batch(product_dic)
                     super().add(collection_name=collection_name, dictionary=product_dic)
                     logging.info(f"created new {product_type} inventory entry for '{part_name}'")
                     results.append({"part_name": part_name, "mode": "created", "quantity_added": quantity})
@@ -1234,4 +1251,3 @@ class inventory_manager(mongodbclient):
         except Exception as e:
             logging.error("pushing shipment parts into inventory failed!")
             raise Exception(e)
-            

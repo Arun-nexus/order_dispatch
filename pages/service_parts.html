@@ -37,6 +37,26 @@
     .sp-cancel{background:#e2e8f0;color:#334155}
     .sp-go{background:#1665ff;color:#fff}
     .sp-go:disabled{opacity:.6;cursor:default}
+    #waterfall{display:flex;flex-direction:column;gap:8px}
+    .wf-l2{margin-left:24px}.wf-l3{margin-left:48px}.wf-l4{margin-left:72px}
+    .wf-done,.wf-item{display:flex;align-items:center;gap:12px;text-align:left;font-family:inherit;font-size:13px;cursor:pointer;background:#fff;border:1px solid #e2e8f0}
+    .wf-done{padding:10px 14px;border-radius:10px;background:#f5f9ff;border-left:4px solid #1665ff}
+    .wf-done em{margin-left:auto;font-style:normal;color:#1665ff;font-weight:600}
+    .wf-step{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px}
+    .wf-step h4{font-size:15px;margin-bottom:12px}
+    .wf-step h4 b{display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:50%;background:#1665ff;color:#fff;font-size:12px;margin-right:6px}
+    .wf-item{width:100%;padding:12px 14px;border-radius:10px;margin-top:6px}
+    .wf-item:hover{border-color:#1665ff;background:#f5f9ff}
+    .wf-item>span:first-child{flex:1;display:flex;flex-direction:column;gap:2px}
+    .wf-item small{color:#64748b}
+    .wf-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:0 0 10px}
+    .wf-facts dt{font-size:12px;color:#64748b}
+    .wf-facts dd{margin:3px 0 0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+    .wf-lot{border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-top:8px}
+    .wf-note{font-size:12px;color:#64748b;margin:8px 0 4px}
+    .wf-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+    .wf-empty{text-align:center;color:#94a3b8;padding:20px}
+    @media (max-width:600px){.wf-l2,.wf-l3,.wf-l4{margin-left:8px}}
     @media (prefers-reduced-motion:reduce){.cards .card.cat-card,.chip{transition:none}.cards .card.cat-card:hover{transform:none}}
   </style>
   <style id="sidebar-scroll-fix">
@@ -153,6 +173,7 @@
       </section>
 
       <div class="top-actions">
+        <button type="button" id="addPartBtn" class="add-product" hidden><i class="fa-solid fa-plus"></i> Add part</button>
         <button type="button" id="historyBtn" class="add-product"><i class="fa-solid fa-clock-rotate-left"></i> ABM Transfer History</button>
         <button type="button" id="invHistoryBtn" class="add-product"><i class="fa-solid fa-chart-line"></i> Inventory History</button>
         <button type="button" id="exportBtn" class="add-product"><i class="fa-solid fa-file-export"></i> Export</button>
@@ -167,12 +188,7 @@
 
       <section class="chips" id="typeChips"></section>
 
-      <div class="table-container">
-        <table>
-          <thead id="mainHead"></thead>
-          <tbody id="mainBody"></tbody>
-        </table>
-      </div>
+      <div id="waterfall"></div>
 
       <div class="pagination"></div>
     </main>
@@ -216,6 +232,7 @@
     });
   </script>
   <script src="service_parts.js"></script>
+  <script src="service_parts_edit.js"></script>
 </body>
 
 </html>

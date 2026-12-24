@@ -1,6 +1,6 @@
 (function () { if (typeof A4Print === 'undefined' && !document.getElementById('a4printjs')) { const s = document.createElement('script'); s.id = 'a4printjs'; s.src = 'print_a4.js'; document.head.appendChild(s); } })();
 const a4Intercept = (head, rows, name) => typeof A4Print !== 'undefined' && A4Print.intercept(head, rows, name);
-const spState = { rows: [], filter: 'all', search: '', page: 1, distributors: [], technicians: [], companies: [], orders: [], demos: [] };
+const spState = { rows: [], filter: 'all', search: '', page: 1, distributors: [], technicians: [], companies: [], orders: [], demos: [], path: { model: null, part: null, date: null } };
 const SP_PAGE_SIZE = 20;
 const SP_TYPES = ['service_parts', 'accessories'];
 const SP_PAY_MODES = ['Cash', 'UPI', 'NetBanking', 'Cheque', 'DemandDraft', 'Credit', 'Partial'];
@@ -26,6 +26,7 @@ function wireControls() {
   document.getElementById('spSearch').addEventListener('input', e => {
     spState.search = e.target.value.trim().toLowerCase();
     spState.page = 1;
+    spState.path = { model: null, part: null, date: null };
     renderTable();
   });
   document.querySelectorAll('#spCards .cat-card[data-filter]').forEach(c => {
@@ -47,6 +48,7 @@ function wireControls() {
 function setFilter(f) {
   spState.filter = f;
   spState.page = 1;
+  spState.path = { model: null, part: null, date: null };
   renderAll();
 }
 
@@ -135,16 +137,6 @@ function renderChips() {
     return `<button type="button" class="chip${spState.filter === k ? ' active' : ''}" data-k="${k}">${label} (${n})</button>`;
   }).join('');
   box.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => setFilter(c.dataset.k)));
-  document.getElementById('viewInfo').textContent = `${visibleRows().length} stock entr${visibleRows().length === 1 ? 'y' : 'ies'} shown`;
-}
-
-function itemCell(p) {
-  const name = `<strong>${spEsc(p.product_name)}</strong>`;
-  if (spIsAcc(p)) {
-    const sub = [p.model_no ? `Model: ${spEsc(p.model_no)}` : '', (p.product_id || '').trim() ? `ID: ${spEsc(p.product_id)}` : ''].filter(Boolean).join(' · ');
-    return `${name}${sub ? `<div style="color:#94a3b8;font-size:12px;">${sub}</div>` : ''}`;
-  }
-  return `${name}<div style="color:#94a3b8;font-size:12px;">Belongs to: ${spEsc(p.parent_product_name || '—')}</div>`;
 }
 
 function typeCell(p) {
@@ -167,29 +159,166 @@ function actionsCell(p) {
     <button type="button" class="sp-act abm" data-act="abm"><i class="fa-solid fa-right-left"></i> Stock Transfer to ABM</button>`;
 }
 
+const spKey = v => String(v || '').trim();
+// Step 1 ka group: model no., warna jis product ka part hai uska naam
+const spModelOf = p => spKey(p.model_no) || spKey(p.parent_product_name) || spKey(p.product_name) || 'No model number';
+const spPartOf = p => [p.product_type, spKey(p.product_name), spKey(p.parent_product_name)].join('|');
+const spDayLabel = d => (d === 'unknown' ? 'Date not entered' : spDate(d));
+const spSum = l => l.reduce((n, p) => n + spQty(p), 0);
+const spCount = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+function spGroup(list, keyOf) {
+  const m = new Map();
+  list.forEach(p => { const k = keyOf(p); if (!m.has(k)) m.set(k, []); m.get(k).push(p); });
+  return [...m.entries()];
+}
+
+function spStockPill(q) {
+  return `<span class="stock ${spStockClass(q)}">${q}</span>`;
+}
+
+function spOptions(entries, step) {
+  return entries.map(([key, title, sub, qty]) => `<button type="button" class="wf-item" data-step="${step}" data-key="${spEsc(key)}">
+    <span><strong>${title}</strong><small>${sub}</small></span>${spStockPill(qty)}<i class="fa-solid fa-chevron-right"></i></button>`).join('');
+}
+
+function spDone(n, label, value) {
+  return `<button type="button" class="wf-done wf-l${n}" data-back="${n}"><i class="fa-solid fa-check"></i>
+    <span>${label}: <strong>${value}</strong></span><em>Change</em></button>`;
+}
+
+function spStep(n, title, inner) {
+  return `<div class="wf-step wf-l${n}"><h4><b>${n}</b> ${title}</h4>${inner}</div>`;
+}
+
 function renderTable() {
-  const rows = visibleRows();
-  const totalPages = Math.max(1, Math.ceil(rows.length / SP_PAGE_SIZE));
-  spState.page = Math.min(Math.max(1, spState.page), totalPages);
-  const pageRows = rows.slice((spState.page - 1) * SP_PAGE_SIZE, spState.page * SP_PAGE_SIZE);
-  const cols = ['Item', 'Category', 'Received Date', 'Warranty', 'Quantity', 'Actions'];
-  document.getElementById('mainHead').innerHTML = `<tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>`;
-  const body = document.getElementById('mainBody');
-  body.innerHTML = pageRows.length
-    ? pageRows.map((p, i) => `<tr data-i="${i}"><td>${itemCell(p)}</td><td>${typeCell(p)}</td><td>${spDate(p.purchase_date)}</td><td>${warrantyCell(p)}</td>
-        <td><span class="stock ${spStockClass(spQty(p))}">${spQty(p)}</span></td>
-        <td style="white-space:nowrap;"><div style="display:flex;gap:6px;align-items:center;">${actionsCell(p)}</div></td></tr>`).join('')
-    : `<tr><td colspan="${cols.length}" style="text-align:center;color:#94a3b8;padding:28px;">No service parts or accessories found.</td></tr>`;
-  body.querySelectorAll('tr[data-i]').forEach(tr => {
-    const p = pageRows[Number(tr.dataset.i)];
-    tr.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => {
-      if (b.disabled) return;
-      if (b.dataset.act === 'demo') openDemo(p);
-      else if (b.dataset.act === 'order') openOrder(p);
-      else openTransfer(p);
-    }));
-  });
+  const box = document.getElementById('waterfall');
+  const path = spState.path;
+  const models = spGroup(visibleRows(), spModelOf).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  const modelRows = (models.find(([k]) => k === path.model) || [])[1];
+  if (!modelRows) path.model = path.part = path.date = null;
+  const parts = modelRows ? spGroup(modelRows, spPartOf) : [];
+  const partRows = (parts.find(([k]) => k === path.part) || [])[1];
+  if (!partRows) path.part = path.date = null;
+  if (!partRows) path.date = null;
+
+  document.getElementById('viewInfo').textContent = `${spCount(models.length, 'model')} shown`;
+  let html = '';
+  let totalPages = 1;
+
+  if (!modelRows) {
+    totalPages = Math.max(1, Math.ceil(models.length / SP_PAGE_SIZE));
+    spState.page = Math.min(Math.max(1, spState.page), totalPages);
+    const page = models.slice((spState.page - 1) * SP_PAGE_SIZE, spState.page * SP_PAGE_SIZE);
+    html = spStep(1, 'Select a model number', page.length ? spOptions(page.map(([k, l]) => {
+      const names = [...new Set(l.map(p => spKey(p.parent_product_name)).filter(n => n && n !== k))];
+      return [k, spEsc(k), `${names.length ? spEsc(names.join(', ')) + ', ' : ''}${spCount(spGroup(l, spPartOf).length, 'part')}`, spSum(l)];
+    }), 'model') : '<p class="wf-empty">No service parts or accessories found.</p>');
+  } else {
+    html = spDone(1, 'Model', spEsc(path.model));
+    if (!partRows) {
+      html += spStep(2, 'Select a part', spOptions(parts.map(([k, l]) => [k, spEsc(l[0].product_name), spTypeName(l[0].product_type), spSum(l)]), 'part'));
+    } else {
+      html += spDone(2, 'Part', spEsc(partRows[0].product_name)) + '<div id="wfPart"><p class="wf-empty">Loading...</p></div>';
+    }
+  }
+
+  box.innerHTML = html;
+  spBindSteps(box);
+  if (partRows) renderPart(partRows);
   renderPagination(totalPages);
+}
+
+function spBindSteps(root) {
+  root.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+    spState.path[b.dataset.step] = b.dataset.key;
+    renderTable();
+  }));
+  root.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => {
+    ['model', 'part', 'date'].slice(Number(b.dataset.back) - 1).forEach(k => { spState.path[k] = null; });
+    renderTable();
+  }));
+}
+
+// one entry per receiving (batch) of a lot
+function spReceipts(lot, full) {
+  const view = full.batches_view && full.batches_view.length ? full.batches_view
+    : [{ batch_id: 'initial', received_date: lot.purchase_date, in_stock: spQty(lot) }];
+  return view.map(b => {
+    // lot-level details only belong to a batch that arrived on the lot's own date
+    const own = b.batch_id === 'initial' || (b.received_date && b.received_date === spBucket(full.purchase_date, 'day'));
+    const get = k => b[k] ?? (own ? full[k] : undefined);
+    return {
+      lot, full, batchId: b.batch_id, day: b.received_date || 'unknown',
+      // 'initial' without a saved batch only knows what is left, not what arrived
+      received: b.batch_id === 'initial' ? null : b.quantity,
+      left: Number(b.in_stock) || 0,
+      supplier: get('supplier'), invoice: get('invoice_no'), price: get('price'), tax: get('tax_rate'), lotNo: get('lot_no'),
+      units: (spIsAcc(lot) ? get('serial_numbers') : get('hologram_numbers')) || [],
+      warranty: b.warranty_until ? { warranty_until: b.warranty_until, warranty_status: b.warranty_status } : {}
+    };
+  });
+}
+
+const spReceivedText = list => {
+  const known = list.filter(r => r.received != null);
+  if (!known.length) return 'Received quantity not recorded';
+  const n = known.reduce((t, r) => t + Number(r.received), 0);
+  return `${n} received${known.length < list.length ? ' (some not recorded)' : ''}`;
+};
+
+const spFacts = list => `<dl class="wf-facts">${list.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+
+async function renderPart(lots) {
+  const target = document.getElementById('wfPart');
+  const full = await Promise.all(lots.map(spFetchDetail));
+  if (!target.isConnected) return;
+  const receipts = lots.flatMap((lot, i) => spReceipts(lot, full[i]));
+  const dates = spGroup(receipts, r => r.day).sort((a, b) => (a[0] === 'unknown') - (b[0] === 'unknown') || b[0].localeCompare(a[0]));
+  const chosen = (dates.find(([k]) => k === spState.path.date) || [])[1];
+
+  if (!chosen) {
+    spState.path.date = null;
+    const p = lots[0];
+    const info = spFacts([['Category', typeCell(p)], ['Belongs to', spEsc(p.parent_product_name || '—')], ['Model no.', spEsc(p.model_no || '—')],
+      ['Product ID', spEsc(spKey(p.product_id) || '—')], ['In stock now', spStockPill(spSum(lots))]]);
+    const acts = spCanEdit() ? `<div class="wf-acts" style="margin-bottom:8px;"><button type="button" class="sp-act demo" id="wfAdd"><i class="fa-solid fa-plus"></i> Add stock</button><button type="button" class="sp-act abm" id="wfEdit"><i class="fa-solid fa-pen"></i> Edit part</button></div>` : '';
+    target.innerHTML = spStep(3, 'Part details and receiving dates', info + acts + spOptions(dates.map(([k, l]) => {
+      const who = [...new Set(l.map(r => r.supplier).filter(Boolean))].join(', ') || 'Supplier not recorded';
+      return [k, spDayLabel(k), `${spReceivedText(l)}, from ${spEsc(who)}. In stock:`, l.reduce((t, r) => t + r.left, 0)];
+    }), 'date'));
+    target.querySelector('#wfAdd')?.addEventListener('click', () => openAddPart(lots[lots.length - 1]));
+    target.querySelector('#wfEdit')?.addEventListener('click', () => openEditPart(lots));
+  } else {
+    const cards = chosen.map((r, i) => `<div class="wf-lot" data-i="${i}">${spFacts([
+      ['Company', spEsc(r.supplier || '—')], ['Invoice no.', spEsc(r.invoice || '—')],
+      ['Price per unit', r.price === '' || r.price == null ? '—' : spMoney(r.price)],
+      ['Quantity received', spEsc(r.received ?? 'Not recorded')], ['Still in stock', spStockPill(r.left)],
+      ['Tax %', spEsc(r.tax ?? '—')], ['Lot no.', spEsc(r.lotNo || '—')], ['Warranty', warrantyCell(r.warranty)]])}
+      ${r.units.length ? `<p class="wf-note">Numbers received in this entry</p><div class="sp-units">${r.units.map(u => `<label>${spEsc(u)}</label>`).join('')}</div>` : ''}
+      <p class="wf-note">These actions use the whole stock entry (${spQty(r.lot)} in stock).</p>
+      <div class="wf-acts">${actionsCell(r.lot)}
+      ${spCanEdit() && r.batchId !== 'untracked' ? '<button type="button" class="sp-act demo" data-edit="receipt"><i class="fa-solid fa-pen"></i> Edit receiving</button>' : ''}
+      ${spCanEdit() ? '<button type="button" class="sp-act abm" data-edit="stock"><i class="fa-solid fa-pen-to-square"></i> Edit stock</button>' : ''}
+      ${spCanDelete() ? '<button type="button" class="sp-act abm" style="color:#d62828;" data-edit="delete"><i class="fa-solid fa-trash"></i> Delete entry</button>' : ''}</div></div>`).join('');
+    target.innerHTML = spDone(3, 'Received on', spDayLabel(spState.path.date)) + spStep(4, 'Purchase details', cards);
+    target.querySelectorAll('.wf-lot').forEach(el => {
+      const r = chosen[Number(el.dataset.i)];
+      const p = r.lot;
+      el.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
+        if (b.dataset.edit === 'receipt') openEditReceipt(r);
+        else if (b.dataset.edit === 'stock') openEditStock(p, r.full);
+        else openDeleteStock(p);
+      }));
+      el.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => {
+        if (b.disabled) return;
+        if (b.dataset.act === 'demo') openDemo(p);
+        else if (b.dataset.act === 'order') openOrder(p);
+        else openTransfer(p);
+      }));
+    });
+  }
+  spBindSteps(target);
 }
 
 function renderPagination(totalPages) {
