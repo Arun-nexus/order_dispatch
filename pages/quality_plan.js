@@ -15,7 +15,7 @@
     ['Stage 1: Incoming Material QC', 'Dimensions, Component verification, electrical/wiring, Visual Defects, Supplier COA Verification (if available)', 'As per Raw Material Specs / Approved Drawing', 'Visual inspection', '100% Visual', 'Zero Defects, Pass Specs', 'QC Executive', 'Incoming QC register'],
     ['Stage 2: In-Process Inspection (IPQC)', 'line clearance, Assembly/fitment check', 'As per drawing approved. Approved by BOM', 'Visual inspection', '100% Visual', 'Zero defects, correct fitments & connection', 'QC Executive', 'Batch manufacturing record'],
 
-    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Functional, Electrical, Dimemsional & Visual Testing', 'Functional & Visual Verification', 'Correct model no., variant, serial no.', 'QC Executive', 'QC Test Report'],
+    ['Stage 3: Finished Goods Inspection', 'Functional Testing, Physical Dimension, Cleanliness, Workmanship', 'Finished Product Specification', 'Functional, Electrical, Dimensional & Visual Testing', 'Functional & Visual Verification', 'Correct model no., variant, serial no.', 'QC Executive', 'QC Test Report'],
     ['Stage 4: Post Packing & Pre-Dispatch (PDI)', 'Proper Packaging & wrapping with belt, Labeling & tagging, Box Quantity', 'Packaging & Labeling', 'Visual inspection', '100% Visual', 'Correct labeling, pristine box', 'QC/Dispatch Incharge', 'Batch manufacturing record']
   ];
   const A1K = ['stage', 'param', 'spec', 'method', 'plan', 'accept', 'agency', 'rec'];
@@ -30,6 +30,28 @@
   }
 
   const norm = x => String(x || '').trim().toLowerCase();
+
+  // ---- QC Report No: QC/IM/<product initials>/26-28/<month assembly number> ----
+  const asmTime = a => new Date(a.assembly_date || a.created_at || 0).getTime() || 0;
+
+  function qcNumber(asm, list) {
+    // Patient Monitor -> PM, Anesthesia Machine -> AM
+    const code = String(asm.product_name || '').trim().split(/[\s\-_\/]+/)
+      .map(w => w.charAt(0)).join('').toUpperCase();
+    const month = a => { const d = new Date(asmTime(a)); return d.getFullYear() + '-' + d.getMonth(); };
+    const same = list.filter(a => month(a) === month(asm))
+      .sort((x, y) => asmTime(x) - asmTime(y)
+        || new Date(x.created_at || 0) - new Date(y.created_at || 0)
+        || String(x.assembly_id).localeCompare(String(y.assembly_id)));
+    const seq = same.findIndex(a => a.assembly_id === asm.assembly_id) + 1;
+    return `QC/IM/${code}/26-28/${pad(seq)}`;
+  }
+
+  // Bracket wala model number CAPS mein
+  function capsModel(text, asm) {
+    const models = [asm.model_number, ...(asm.parts_used || []).map(p => p.belongs_to)].filter(Boolean);
+    return models.reduce((t, m) => t.split(`(${m})`).join(`(${String(m).toUpperCase()})`), String(text || ''));
+  }
 
   function lotsFor(asm, inv, ships, part) {
     const n = norm(part.part_name), bt = norm(part.belongs_to);
@@ -53,7 +75,7 @@
     const when = asm.completed_at || asm.assembly_date || asm.created_at;
     const a2 = [];
     (asm.parts_used || []).forEach(p => {
-      const mat = `${p.part_name || ''}${p.belongs_to ? ' (' + p.belongs_to + ')' : ''}`;
+      const mat = capsModel(`${p.part_name || ''}${p.belongs_to ? ' (' + p.belongs_to + ')' : ''}`, asm);
       const lots = p.source === 'local'
         ? [{ date: when, sup: 'Local Purchase', inv: '', qty: p.quantity }]
         : lotsFor(asm, inv, ships, p);
@@ -82,7 +104,7 @@
       .map((o, i) => ({
         sr: String(i + 1),
         date: nextDay(o.dt || when),
-        prod: `${asm.product_name || ''}${asm.model_number ? ' (' + asm.model_number + ')' : ''}`,
+        prod: capsModel(`${asm.product_name || ''}${asm.model_number ? ' (' + asm.model_number + ')' : ''}`, asm),
         lot: o.no,
         mfg: fmtDate(o.dt) || fmtDate(when),
         qty: String(o.n),
@@ -141,13 +163,13 @@
       const rows = st.a2.map((r, i) => `<tr class="ir">${A2K.map(k => `<td>${v(`a2.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
       return `<div class="qp"><h2>ANNEXURE-2: INCOMING MATERIAL QC REGISTER <small>ABM-QC-QF-001-F2</small></h2>
         <table><colgroup><col style="width:4%"><col style="width:8%"><col style="width:14%"><col style="width:12%"><col style="width:9%"><col style="width:8%"><col style="width:11%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:9%"></colgroup>
-        <tr><th>Sr no</th><th>Date</th><th>Material Name / Description</th><th>Supplier / Manufacturer Name</th><th>Invoice no.</th><th>Qty Received (Unit)</th><th>QC Report No. (QC/IM/YY-YY/XXX)</th><th>Supplier COA (Y/N)</th><th>Inspection / Test Status</th><th>Disposition (Accepted / Rejected)</th><th>QC Sign &amp;</th></tr>
+        <tr><th>Sr no</th><th>Date</th><th>Material Name / Description</th><th>Supplier / Manufacturer Name</th><th>Invoice no.</th><th>Qty Received (Unit)</th><th>QC Report No. </th><th>Supplier COA (Y/N)</th><th>Inspection / Test Status</th><th>Disposition (Accepted / Rejected)</th><th>QC Sign;</th></tr>
         ${rows}</table>${sigHtml()}</div>`;
     }
     const rows = st.a3.map((r, i) => `<tr class="ir">${A3K.map(k => `<td>${v(`a3.${i}.${k}`)}</td>`).join('')}</tr>`).join('');
     return `<div class="qp"><h2>ANNEXURE-3: FINISHED GOOD QC REGISTER <small>ABM-QC-QF-001-F3</small></h2>
       <table><colgroup><col style="width:5%"><col style="width:8%"><col style="width:14%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:10%"><col style="width:9%"><col style="width:9%"><col style="width:10%"></colgroup>
-      <tr><th>S.N.</th><th>Date</th><th>Product Name / Device Type</th><th>Batch / Lot No.</th><th>Mfg. Date</th><th>Batch Qty Passed (Pcs)</th><th>QC Report No. (QC/FG/YY-YY/XXX)</th><th>Testing / Inspection Result</th><th>Status (Released / Hold)</th><th>QC Officer Sign</th><th>QA Head Release Sign</th></tr>
+      <tr><th>S.N.</th><th>Date</th><th>Product Name / Device Type</th><th>Batch / Lot No.</th><th>Mfg. Date</th><th>Batch Qty Passed (Pcs)</th><th>QC Report No. </th><th>Testing / Inspection Result</th><th>Status (Released / Hold)</th><th>QC Officer Sign</th><th>QA Head Release Sign</th></tr>
       ${rows}</table>${sigHtml()}</div>`;
   }
 
@@ -210,7 +232,7 @@
       const draw = () => {
         const q = ovl.querySelector('#qpxSearch').value.trim().toLowerCase();
         const rows = list.filter(a => !q || `${a.assembly_id} ${a.product_name} ${a.model_number} ${a.status} ${(a.serials || []).map(s => s.serial_number + ' ' + s.lot_no).join(' ')}`.toLowerCase().includes(q));
-        ovl.querySelector('#qpxTable').innerHTML = `<table><thead><tr><th>Assembly ID</th><th>Product</th><th>Model</th><th>Qty</th><th>Parts</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(String(a.assembly_id || '').slice(0, 8))}</td><td>${esc(a.product_name)}</td><td>${esc(a.model_number)}</td><td>${esc(a.quantity)}</td><td>${(a.parts_used || []).length}</td><td>${esc(String(a.status || '').replace(/_/g, ' '))}</td><td>${fmtDate(a.completed_at || a.assembly_date || a.created_at)}</td><td><button data-id="${esc(a.assembly_id)}">Open</button></td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:#94a3b8;">No assemblies found.</td></tr>'}</tbody></table>`;
+        ovl.querySelector('#qpxTable').innerHTML = `<table><thead><tr><th>Assembly ID</th><th>Product</th><th>Model</th><th>Qty</th><th>Parts</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(String(a.assembly_id || '').slice(0, 8))}</td><td>${esc(a.product_name)}</td><td>${esc(String(a.model_number || '').toUpperCase())}</td><td>${esc(a.quantity)}</td><td>${(a.parts_used || []).length}</td><td>${esc(String(a.status || '').replace(/_/g, ' '))}</td><td>${fmtDate(a.completed_at || a.assembly_date || a.created_at)}</td><td><button data-id="${esc(a.assembly_id)}">Open</button></td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:#94a3b8;">No assemblies found.</td></tr>'}</tbody></table>`;
         ovl.querySelectorAll('#qpxTable [data-id]').forEach(b => b.addEventListener('click', () => showForm(list.find(a => String(a.assembly_id) === b.dataset.id))));
       };
       ovl.querySelector('#qpxSearch').addEventListener('input', draw);
@@ -219,19 +241,19 @@
 
     const showForm = async asm => {
       if (!asm) return;
-      let qc = '';
-      try { qc = (await loadJson('/assembly/qc_report_no/' + encodeURIComponent(asm.assembly_id))).qc_report_no || ''; } catch (e) { }
+      // Server ka purana number sirf saved data mein replace karne ke liye
+      let oldQc = '';
+      try { oldQc = (await loadJson('/assembly/qc_report_no/' + encodeURIComponent(asm.assembly_id))).qc_report_no || ''; } catch (e) { }
+      const qc = qcNumber(asm, list);
       const storeKey = 'qp2:' + asm.assembly_id;
       let st = defaults(asm, inv, ships, qc);
       try {
         const sv = JSON.parse(localStorage.getItem(storeKey) || 'null');
         if (sv && Array.isArray(sv.a1) && Array.isArray(sv.a2) && Array.isArray(sv.a3)) {
           st = sv;
-          st.a2.forEach(r => { if (r.mat) r.coa = 'NA'; });
-          if (qc) {
-            st.a2.forEach(r => { if (r.mat && !r.rep) r.rep = qc; });
-            st.a3.forEach(r => { if (r.prod && !r.rep) r.rep = qc; });
-          }
+          const fix = r => { if (!r.rep || r.rep === oldQc) r.rep = qc; };
+          st.a2.forEach(r => { if (r.mat) { r.coa = 'NA'; r.mat = capsModel(r.mat, asm); fix(r); } });
+          st.a3.forEach(r => { if (r.prod) { r.prod = capsModel(r.prod, asm); fix(r); } });
         }
       } catch (e) { }
       ovl.innerHTML = `<div class="qpx-bar">
@@ -288,7 +310,7 @@
         const keys = w === 'all' ? ['a1', 'a2', 'a3'] : [w];
         const body = keys.map(k => section(st, false, k)).join('<br clear="all" style="page-break-before:always">');
         const day = fmtDate(asm.completed_at || asm.assembly_date || asm.created_at).replace(/\//g, '-');
-        saveWord(body, [asm.model_number, asm.quantity, day, w === 'all' ? 'All' : w.toUpperCase()].filter(Boolean).join('_'));
+        saveWord(body, [String(asm.model_number || '').toUpperCase(), asm.quantity, day, w === 'all' ? 'All' : w.toUpperCase()].filter(Boolean).join('_'));
       }));
     };
 
