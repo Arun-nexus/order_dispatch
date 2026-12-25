@@ -4879,10 +4879,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
 
         events = []
 
-        # Every event also carries "full" = the whole underlying record (order, allocation, service ...)
-        # so the Record page can open it when an event is clicked. Full records hold prices and customer
-        # data, so they are only sent to roles that already manage those pages; everyone else keeps
-        # getting just the short "details" summary.
         _can_see_full = user.get("role") in ("admin", "accounts", "inventory_manager") or bool(
             _borrowed_roles(user["username"]) & {"accounts", "inventory_manager"})
 
@@ -4898,7 +4894,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
             logging.info(f"hologram history fetched for {serial_number}: {len(events)} event(s)")
             return {"message": "hologram history", "kind": "hologram", "serial_number": serial_number, "events": events}
 
-        # ---- Currently in inventory (and under which category) ----
         inv_db = inventory_manager()
         inv_entries = inv_db.get_data(collection_name=INVENTORY_COLLECTION, query={"serial_numbers": rx})
         for entry in inv_entries:
@@ -4918,7 +4913,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
                 "full": _full(entry),
             })
 
-        # ---- Assembly (when/how this unit was built, if it was assembled in-house) ----
         asm_db = assembly_manager()
         assemblies = asm_db.get_data(collection_name=ASSEMBLY_COLLECTION, query={"serials.serial_number": rx})
         for asm in assemblies:
@@ -4936,7 +4930,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
                 "full": _full(asm),
             })
 
-        # ---- Orders (sale + any return) ----
         order_db = order_manager()
         orders = order_db.get_data(collection_name=ORDERS_COLLECTION, query={"items.serial_numbers": rx})
         for o in orders:
@@ -4967,7 +4960,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
                     "full": _full(o),
                 })
 
-        # ---- Allocations (demo unit or sales-person product allocation + return/damage) ----
         alloc_db = allocation_manager()
         allocations = alloc_db.get_data(collection_name=ALLOCATION_COLLECTION, query={"items.serial_numbers": rx})
         for a in allocations:
@@ -5001,7 +4993,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
                     "full": _full(a),
                 })
 
-        # ---- Service records raised against this serial ----
         svc_db = service_detail(product_id="", serial_no="")
         try:
             services = svc_db.get_service_data(collection_name=SERVICE_COLLECTION, query={"serial_no": rx})
@@ -5021,11 +5012,6 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
                 "full": _full(s),
             })
 
-        # dates can come back as plain "YYYY-MM-DD" strings from some
-        # collections and as native datetime objects from others — sorting
-        # a mix of the two raises a TypeError ("'<' not supported between
-        # instances of 'datetime.datetime' and 'str'"), which was another
-        # way this endpoint could 500. Stringify every date before sorting.
         events.sort(key=lambda e: str(e.get("date") or ""))
         for e in events:
             if e.get("date") is not None and not isinstance(e["date"], str):
@@ -5042,18 +5028,11 @@ def serial_history(serial_number: str, kind: str = "serial", user: dict = Depend
 
 
 def _can_see_full_record(_full):
-    """_full() returns None for roles that may not see full records; use it as the permission check."""
     return _full({}) is not None
 
 
 def _part_record_for_hologram(entry, hologram):
-    """
-    Part-oriented record for a hologram number found in an inventory lot. Spare / service /
-    damaged parts don't have a model no., invoice, price or tax, so those lot fields are left
-    out and the details that matter for a part are shown instead: what it is, which product it
-    belongs to, warranty, how many units of the lot are hologram-tagged, and the lot's other
-    hologram numbers (clickable in the Record page).
-    """
+
     holos = [str(h) for h in (entry.get("hologram_numbers") or [])]
     qty = int(entry.get("quantity") or 0)
     others = [h for h in holos if h.strip().lower() != hologram]
@@ -5094,13 +5073,7 @@ def _part_record_for_hologram(entry, hologram):
 
 
 def _hologram_events(rx, hologram, _full):
-    """
-    Timeline events for one hologram number. Only touches the places a hologram
-    can live: inventory lots (spare/service/damaged parts keep them per unit),
-    assembly serials (current + previous hologram after a swap), services
-    (faulty parts reported/filed, parts swapped in) and allocations (spare
-    parts / items handed out). Each query is a single indexed lookup.
-    """
+
     def _same(v):
         return str(v or "").strip().lower() == hologram
 
@@ -5201,13 +5174,7 @@ def productTypeLabelPy(product_type):
 
 @app.get("/inventory/available_serials")
 def available_serials(product_id: str, model_no: str = "", product_name: str = "", product_type: str = "", user: dict = Depends(require_role("admin", "accounts"))):
-    """
-    Lists every serial number currently on file for product_id (scoped to
-    model_no when one is given), oldest lot first — same order the allocator
-    uses. Powers the order review step's serial-number picker: the first
-    `quantity` entries are what auto-allocation would pick by default, and the
-    full list is what's available to switch to instead.
-    """
+
     try:
         db = inventory_manager()
         serials = _unsold_serials(db.list_available_serials(INVENTORY_COLLECTION, product_id, model_no=model_no or None,
@@ -5267,15 +5234,7 @@ def _unit_price(request):
 
 
 def _record_purchase_on_customer(request, user):
-    """
-    Called after a product lot is added to inventory. The supplier company is a
-    row in the customers collection (same schema orders use): matched by company
-    name (case-insensitive), or created from the details typed in the form.
-    Every purchase is appended to customer["purchases"] so it shows in that
-    party's history; purchases made on CREDIT also count towards "Returned" on
-    the users page (we owe them / it reduces what they owe us).
-    Returns None when nothing applies, else a small status dict.
-    """
+
     try:
         name = (request.supplier or "").strip()
         mode = (request.payment_mode or "").strip().lower()
@@ -5333,7 +5292,7 @@ def _record_purchase_on_customer(request, user):
 
 @app.get("/customer/company_list")
 def company_list(user: dict = Depends(require_role("service_manager", "admin", "accounts", "inventory_manager"))):
-    """Light list (no credit/financial data) used by the inventory form's company picker."""
+
     try:
         db = customer_manager()
         rows = db.get_data(collection_name=CUSTOMER_COLLECTION, query={})
@@ -5352,25 +5311,7 @@ def _norm_serial(value) -> str:
 
 
 def _assert_unique_product_serials(serials, exclude_lot_id=None, ignore_on_lot=None, ignore_serials=None):
-    """
-    Backend duplicate-serial guard for product_type "product" (the only category
-    where a serial number identifies one physical unit). Runs on every path that
-    puts serial numbers into inventory — manual typing, Excel upload, auto
-    generation, assembly approval — so the frontend check is no longer the only
-    line of defence.
 
-    Rejects (HTTP 400):
-      * blank serials,
-      * the same serial twice inside the request (case-insensitive, whitespace ignored),
-      * any serial already on a "product" lot in inventory (case-insensitive).
-
-    exclude_lot_id  - a lot whose serial list is being REPLACED by this request,
-                      so its own current serials don't count as clashes.
-    ignore_on_lot / ignore_serials
-                    - serials being pulled off lot `ignore_on_lot` in this same
-                      request (removed / marked faulty), so a serial can be
-                      taken off and put back in one save.
-    """
     cleaned = [str(s).strip() for s in (serials or []) if s is not None]
     if not cleaned:
         return
@@ -5473,9 +5414,7 @@ def _type_group(product_type):
 
 
 def _assert_model_free(model_no, product_name, product_type, exclude_id=None):
-    # blocks ONLY when product name AND model no are BOTH the same as an existing lot
-    # (case-insensitive, ignoring leading/trailing spaces). Same model with a different
-    # product name, or same product name with a different model, is allowed.
+
     model = str(model_no or "").strip()
     name = str(product_name or "").strip()
     if not model or not name:
@@ -5520,8 +5459,9 @@ def _assert_serials_free(serials, product_type, exclude_id=None):
 
 
 def _restock_existing_part(lot, request, holograms, user):
-    """Adds stock into the chosen spare / service part entry and records this arrival as its own batch."""
+
     qty = int(request.quantity or 0)
+
     if qty < 1:
         raise HTTPException(status_code=400, detail="quantity must be at least 1")
     details = {"supplier": request.supplier, "supplier_address": request.supplier_address,
@@ -5529,7 +5469,6 @@ def _restock_existing_part(lot, request, holograms, user):
     batches = inventory_manager.batches_after_increase(
         lot, qty, request.purchase_date, request.warranty_until or None, user["username"], source="restock",
         extra={**details, "lot_no": request.lot_no, "hologram_numbers": holograms, **_batch_payment(request)})
-    # first restock: keep the numbers that were already on file with the original batch
     if not lot.get("batches") and len(batches) > 1:
         batches[0]["hologram_numbers"] = list(lot.get("hologram_numbers") or [])
     values = {**details, "quantity": int(lot.get("quantity", 0) or 0) + qty,
@@ -5552,9 +5491,6 @@ def create_inventory(request: InventoryRequest, user: dict = Depends(require_rol
 
 def _create_inventory_impl(request: InventoryRequest, user: dict):
     try:
-        # "Add Existing Product": the user picked an existing lot from the dropdown, so stock is
-        # added into exactly that lot. Name / model / type are taken from the lot itself (never
-        # from the form), and the "already exists" duplicate check is skipped on purpose.
         existing_lot = None
         if (request.existing_id or "").strip():
             existing_lot = _find_lot(request.existing_id.strip())
@@ -5562,7 +5498,6 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
                 raise HTTPException(status_code=404, detail="selected existing product was not found, refresh and try again")
             lot_type = existing_lot.get("product_type") or "product"
             if lot_type in ("spare_parts", "service_parts"):
-                # parts: identity comes from the chosen entry, never from the form
                 request.parent_product_name = existing_lot.get("parent_product_name") or request.parent_product_name
                 request.part_category = existing_lot.get("part_category") or request.part_category
             request.product_name = existing_lot.get("product_name") or request.product_name
@@ -5571,8 +5506,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
         _validate_payment(request.payment_mode,
                           round(_unit_price(request) * int(request.quantity or 0) * (1 + float(request.tax_rate or 0) / 100), 2),
                           request.paid_amount, request.credit_days)
-        # serial numbers are optional for accessories / spare_parts / service_parts —
-        # only enforce the quantity match when at least one serial number was actually given
+
         if request.product_type in ("spare_parts", "service_parts", "accessories"):
             if not (request.supplier or "").strip():
                 raise HTTPException(status_code=400, detail="company name is required")
@@ -5582,11 +5516,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
         serials_required = request.product_type not in serial_optional_types or len(request.serial_numbers) > 0
         if serials_required and len(request.serial_numbers) != request.quantity:
             raise HTTPException(status_code=400, detail="number of serial numbers must match quantity")
-        # duplicate-serial guard only ever applies to product_type "product" —
-        # every other category (accessories, spare parts, service parts,
-        # damaged) is allowed to reuse a serial number, including one already
-        # on file elsewhere (e.g. a unit moving into "damaged" under the
-        # serial it already had as a normal product).
+ 
         if request.product_type == "product" and len(set(request.serial_numbers)) != len(request.serial_numbers):
             raise HTTPException(status_code=400, detail="serial numbers must be unique")
         if request.product_type == "product":
@@ -5604,10 +5534,7 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
             holograms = [h.strip() for h in request.hologram_numbers if h and h.strip()]
             if len(holograms) > request.quantity:
                 raise HTTPException(status_code=400, detail="hologram numbers cannot outnumber the quantity")
-            # hologram numbers only ever belong to spare_parts/service_parts —
-            # never to product_type "product" — and the duplicate guard is
-            # reserved for that category alone, so parts are always allowed to
-            # reuse a hologram number already on file or repeated in this batch.
+
             if existing_lot:
                 return _restock_existing_part(existing_lot, request, holograms, user)
             part = inventory_manager(
@@ -5657,8 +5584,6 @@ def _create_inventory_impl(request: InventoryRequest, user: dict):
         inventory_item.add_or_merge(collection_name=INVENTORY_COLLECTION)
         logging.info("product listed successfully on inventory")
 
-        # purchase -> customer ledger (users page > Customers). Inventory is already
-        # saved at this point, so a ledger problem is reported back, not raised.
         ledger = _record_purchase_on_customer(request, user)
         resp = {"message": "product was listed successfully"}
         if ledger:
@@ -5690,12 +5615,9 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
         current_type = existing[0].get("product_type", "product")
 
         updated_values = dict(request.updated_values)
-        # track who last touched this lot — same idea as an order's creator,
-        # shown on the inventory table/view so edits are attributable
         updated_values["updated_by"] = user["username"]
 
-        # ---- stock batch: raising the quantity needs the date those units arrived ----
-        updated_values.pop("batches", None)          # only ever written by the server
+        updated_values.pop("batches", None)          
         _old_qty = int(existing[0].get("quantity", 0) or 0)
         if updated_values.get("quantity") not in (None, ""):
             try:
@@ -5706,7 +5628,6 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
                 _recv = inventory_manager._ymd(request.batch_received_date)
                 if not _recv:
                     raise HTTPException(status_code=400, detail=f"you are adding {_new_qty - _old_qty} unit(s) - enter the date these units arrived")
-                # +1 day tolerance so an Indian 'today' is never rejected by the UTC clock
                 if datetime.strptime(_recv, "%Y-%m-%d") > datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1):
                     raise HTTPException(status_code=400, detail="received date cannot be in the future")
                 _bw = (request.batch_warranty_until or "").strip()
@@ -5719,21 +5640,10 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
                 updated_values["batches"] = inventory_manager.batches_after_increase(
                     existing[0], _new_qty - _old_qty, _recv, _bw or None, user["username"], source="edit")
         raw_effective_type = updated_values.get("product_type", current_type)
-        # normalize (lowercase + strip) so a stray case/whitespace mismatch — or a
-        # request that omits product_type — can never make an accessories/spare_parts/
-        # service_parts lot fall through to the strict "quantity must equal serial
-        # count" check below. Falls back to the type already on file if the request's
-        # value doesn't normalize to anything meaningful.
         effective_type = (str(raw_effective_type or "").strip().lower()) or str(current_type or "product").strip().lower()
 
         SERIAL_OPTIONAL_TYPES = ("accessories", "spare_parts", "service_parts")
 
-        # Both a straight removal (write-off, gone from stock entirely) and a
-        # "mark faulty" (pulled off this lot but pushed into the Damaged
-        # Product category instead of discarded — handled further down)
-        # take the unit off THIS lot the same way, so they're combined here
-        # for that part. Kept as two separate request fields so the faulty
-        # ones can still be told apart afterwards for the damaged-category push.
         pulled_off_serials = set(request.remove_serial_numbers or []) | set(request.faulty_serial_numbers or [])
 
         _final_name = updated_values.get("product_name", existing[0].get("product_name", ""))
@@ -5750,11 +5660,6 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
         if _incoming and effective_type not in ("spare_parts", "service_parts"):
             _assert_serials_free(_incoming, effective_type, exclude_id=existing[0]["_id"])
 
-        # ---- backend duplicate-serial guard (product category only) ----
-        # Any serial that would end up on a "product" lot — newly added ones,
-        # an explicit serial_numbers list in updated_values, or the existing
-        # serials of a lot being converted into a "product" — must not already
-        # exist on another product lot (or repeat inside this request).
         if effective_type == "product":
             _lot_id = existing[0].get("_id")
             _removed = {_norm_serial(x) for x in pulled_off_serials}
@@ -5766,15 +5671,8 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
             if str(current_type or "product").strip().lower() != "product" and current_serials:
                 _assert_unique_product_serials(current_serials, exclude_lot_id=_lot_id)
 
-        # serial numbers are optional for accessories / spare_parts / service_parts,
-        # so quantity is free to move independently of the serial list for those
-        # types — only sync serials with quantity for product/damaged
         if effective_type in SERIAL_OPTIONAL_TYPES or str(current_type or "").strip().lower() in SERIAL_OPTIONAL_TYPES:
-            # serial numbers are optional here and this branch is never
-            # product_type "product", so the duplicate-serial guard (reserved
-            # for "product" only) doesn't apply — accessories/spare/service
-            # parts may reuse a serial number already on file or repeated
-            # within this batch.
+
             serials = list(current_serials)
             if pulled_off_serials:
                 serials = [s for s in serials if s not in pulled_off_serials]
@@ -5783,8 +5681,6 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
             if pulled_off_serials or request.new_serial_numbers:
                 updated_values["serial_numbers"] = serials
 
-        # whenever quantity changes, keep serial_numbers in sync instead of letting
-        # them silently drift out of step with the stock count
         elif "quantity" in updated_values and updated_values["quantity"] is not None:
             new_quantity = int(updated_values["quantity"])
             serials = list(current_serials)
@@ -5797,10 +5693,7 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
                 serials = [s for s in serials if s not in pulled_off_serials]
 
             if request.new_serial_numbers:
-                # duplicate-serial guard only ever applies to product_type
-                # "product" — a "damaged" item is allowed to reuse a serial
-                # number already on file (e.g. a unit moving into "damaged"
-                # under the serial it already had as a normal product).
+
                 if effective_type == "product":
                     if len(set(request.new_serial_numbers)) != len(request.new_serial_numbers):
                         raise HTTPException(status_code=400, detail="new serial numbers must be unique")
@@ -5825,11 +5718,6 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
 
             updated_values["serial_numbers"] = serials
 
-        # hologram numbers are tracked per-unit (one per quantity) for spare_parts /
-        # service_parts, separate from serial numbers. Each is added up to however many
-        # slots remain (quantity - hologram numbers already on file); anything beyond
-        # that is handed back as "leftover" so the caller can show a popup and let the
-        # user export the unused ones instead of silently dropping or over-filling.
         hologram_added = 0
         hologram_leftover: list[str] = []
         if effective_type in ("spare_parts", "service_parts") and (
@@ -5847,10 +5735,6 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
 
             if request.new_hologram_numbers:
                 incoming = [h.strip() for h in request.new_hologram_numbers if h and h.strip()]
-                # hologram numbers only ever belong to spare_parts/service_parts
-                # (never product_type "product"), and the duplicate guard is
-                # reserved for that category alone — so reuse/repeats are
-                # always allowed here.
                 effective_quantity = int(updated_values.get("quantity", existing[0].get("quantity", 0)) or 0)
                 remaining_slots = max(0, effective_quantity - len(current_hologram))
                 to_add = incoming[:remaining_slots]
@@ -5858,24 +5742,13 @@ def _update_inventory_impl(item_id: str, request: InventoryUpdateRequest, user: 
                 hologram_added = len(to_add)
                 current_hologram = current_hologram + to_add
 
-            # never let hologram numbers on file outnumber the quantity (e.g. quantity
-            # was reduced) — trim from the end rather than leaving a stale mismatch
             effective_quantity = int(updated_values.get("quantity", existing[0].get("quantity", 0)) or 0)
             if len(current_hologram) > effective_quantity:
                 current_hologram = current_hologram[:effective_quantity]
 
             updated_values["hologram_numbers"] = current_hologram
-            updated_values.pop("hologram_no", None)  # migrated to hologram_numbers list
+            updated_values.pop("hologram_no", None)  
 
-        # Faulty units pulled off this lot (folded into pulled_off_serials
-        # above, alongside plain removals) get pushed into the Damaged
-        # Product category instead of just being discarded — merges into an
-        # existing damaged entry for the same product_id+model_no, or
-        # creates one, same pattern used when an order return comes back
-        # faulty. Uses the lot's ORIGINAL product_id/product_name/model_no
-        # (from `existing`, before this same request's own rename, if any) —
-        # these are the exact physical units that were on file under that
-        # identity.
         if request.faulty_serial_numbers:
             src_product_id = existing[0].get("product_id", product_id)
             src_product_name = existing[0].get("product_name", "")
@@ -5940,7 +5813,6 @@ class BatchUpdateRequest(BaseModel):
 @app.post("/inventory/batch/{item_id}/{batch_id}")
 def update_batch(item_id: str, batch_id: str, request: BatchUpdateRequest,
                  user: dict = Depends(require_role("service_manager", "admin", "accounts", "inventory_manager"))):
-    """Corrects one receiving entry of a lot. Stock quantity and payment records are not changed."""
     return _run_once(f"batch:{item_id}:{batch_id}", user, request,
                      lambda: _update_batch_impl(item_id, batch_id, request, user))
 
@@ -5950,7 +5822,6 @@ def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest,
     if not lot:
         raise HTTPException(status_code=404, detail="stock entry not found")
     received = inventory_manager._ymd(request.received_date)
-    # +1 day tolerance so an Indian 'today' is never rejected by the UTC clock
     if not received or received > (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d"):
         raise HTTPException(status_code=400, detail="enter a valid received date, not in the future")
     current = next((b for b in inventory_manager.batches_view(lot) if b.get("batch_id") == batch_id), None)
@@ -5962,7 +5833,7 @@ def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest,
     batches = [dict(b) for b in (lot.get("batches") or [])]
     if batches:
         batch = next(b for b in batches if b.get("batch_id") == batch_id)
-    else:   # old lot with no saved history: create its first record now
+    else:  
         batches = inventory_manager.first_batch(lot)
         batch = batches[0]
     details = {"supplier": request.supplier.strip(), "invoice_no": request.invoice_no.strip(),
@@ -5970,7 +5841,7 @@ def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest,
     batch.update(details, received_date=received, quantity=request.quantity)
 
     values = {"batches": batches, "updated_by": user["username"]}
-    if len(batches) == 1:   # the lot itself shows the same details in lists and exports
+    if len(batches) == 1:  
         values.update(details, purchase_date=received)
     mongodbclient().database[INVENTORY_COLLECTION].update_one({"_id": lot["_id"]}, {"$set": values})
     return {"message": "receiving entry updated"}
@@ -5979,7 +5850,6 @@ def _update_batch_impl(item_id: str, batch_id: str, request: BatchUpdateRequest,
 @app.get("/service_parts/part_usage")
 def part_usage(name: str, parent: str = "",
                user: dict = Depends(require_role("admin", "accounts", "service_manager", "inventory_manager"))):
-    """Everywhere one part shows up outside orders and ABM transfers: service jobs, allocations, faulty stock."""
     rx = {"$regex": rf"^\s*{re.escape(name.strip())}\s*$", "$options": "i"}
     same = lambda a, b: str(a or "").strip().lower() == str(b or "").strip().lower()
     events = []
@@ -6048,17 +5918,7 @@ def repair_damaged_product(item_id: str, user: dict = Depends(require_role("serv
 
 
 def _repair_damaged_product_impl(item_id: str, user: dict):
-    """Action button on the Damaged Product row (replaces Delete there).
-
-    - If the damaged entry is a full PRODUCT (it carries serial numbers,
-      just like a normal product entry) -> a new service record is opened
-      for it with issue="Inhouse Warranty", so it flows into the Service
-      page for in-house repair tracking.
-    - If it's a PART (no serial numbers - e.g. one swapped out during a
-      service and filed as damaged via its hologram number) -> it isn't
-      serviceable in-house, so it's simply flagged in the damaged row's
-      Status column as "Send to Parent Company" instead.
-    """
+    
     try:
         db = inventory_manager()
         item = _find_lot(item_id, {"product_type": "damaged"})
@@ -6128,8 +5988,6 @@ def search_customer(term: str = "", user: dict = Depends(get_current_user)):
         db = customer_manager()
         dataset = db.search(collection_name=CUSTOMER_COLLECTION, term=term) if term else db.get_data(CUSTOMER_COLLECTION, query={})
         if user["role"] == "distributor":
-            # a distributor should only see customers they themselves created —
-            # not customers created by other salespeople on their team
             dataset = [c for c in dataset if _has_customer_access(c, user["username"])]
         return {"message": "customer search results", "dataset": dataset}
     except Exception as e:
@@ -6148,7 +6006,6 @@ def create_customer(request: CustomerRequest, user: dict = Depends(require_role(
                                     detail=f"company with GST {gst} already exists ({existing.get('company_name')})")
             if _has_customer_access(existing, user["username"]):
                 raise HTTPException(status_code=409, detail="this company is already in your list")
-            # registered by another distributor -> no new record, just give this distributor access
             customer_manager().grant_access(CUSTOMER_COLLECTION, existing["customer_id"], user["username"])
             snap = {k: v for k, v in existing.items() if k != "_id"}
             snap["shared_with"] = list(snap.get("shared_with") or []) + [user["username"]]
@@ -6194,9 +6051,6 @@ def create_customer(request: CustomerRequest, user: dict = Depends(require_role(
         raise HTTPException(status_code=500, detail="customer creation failed")
 
 
-# ---------------------------------------------------------------------------
-# Duplicate company merge (admin only). Run with dry_run=true first.
-# ---------------------------------------------------------------------------
 _GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$")
 _MERGE_BACKUP_COLLECTION = "customers_merge_backup"
 _MERGE_REF_COLLECTIONS = (ORDERS_COLLECTION, ALLOCATION_COLLECTION, REQUESTS_COLLECTION, SHIPMENT_COLLECTION)
@@ -6204,9 +6058,8 @@ _MERGE_REF_FIELDS = ("customer.customer_id", "customer_id")
 
 
 class CustomerMergeRequest(BaseModel):
-    dry_run: bool = True            # True = only report what would be merged
-    include_blank_gst: bool = True  # also merge same name + same address when GST is blank/invalid
-
+    dry_run: bool = True            
+    include_blank_gst: bool = True  
 
 def _norm_text(s) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", str(s or "").lower())).strip()
@@ -6236,7 +6089,6 @@ def _customer_merge_plan(rows: list, include_blank_gst: bool = True):
                 by_name.setdefault((n, _norm_text(c.get("company_address"))), []).append(c)
         groups += [("name", f"{k[0]} | {k[1]}", v) for k, v in by_name.items() if len(v) > 1]
 
-    # same name but NOT safe to auto-merge (different GST / address) -> only reported
     group_of = {c["customer_id"]: i for i, (_, _, v) in enumerate(groups) for c in v}
     by_nm = {}
     for c in rows:
@@ -6254,7 +6106,6 @@ def _customer_merge_plan(rows: list, include_blank_gst: bool = True):
 
 
 def _pick_primary(members: list) -> dict:
-    # most ledger data first, then valid GST, then oldest
     return sorted(members, key=lambda c: (-_ledger_size(c), 0 if _valid_gst(c) else 1, c.get("created_date") or ""))[0]
 
 
@@ -6283,7 +6134,6 @@ def _merged_values(primary: dict, others: list) -> dict:
     values["credit_limit"] = max(float(m.get("credit_limit") or 0) for m in members)   # limits are not added up
     values["credit_used"] = sum(float(m.get("credit_used") or 0) for m in members)
 
-    # creators of the removed records keep access to the merged company
     shared = list(primary.get("shared_with") or [])
     for o in others:
         for u in [o.get("created_by")] + list(o.get("shared_with") or []):
@@ -6316,9 +6166,7 @@ def _count_customer_refs(db, cid: str) -> dict:
 
 @app.post("/customer/merge_duplicates")
 def merge_duplicate_customers(request: CustomerMergeRequest, user: dict = Depends(require_role("admin"))):
-    """Same GST (or, with include_blank_gst, same name + address when GST is blank/invalid) -> one company.
-    Ledger (purchases / credits / debits) is combined into the primary, orders / allocations / requests /
-    shipments are re-pointed to it, the removed records are copied to `customers_merge_backup`, then deleted."""
+
     try:
         db = customer_manager()
         rows = [c for c in db.get_data(collection_name=CUSTOMER_COLLECTION, query={}) if c.get("customer_id")]
@@ -6437,7 +6285,6 @@ class PurchasePaymentRequest(BaseModel):
 @app.post("/customer/purchase_payment/{customer_id}/{purchase_id}")
 def add_purchase_payment(customer_id: str, purchase_id: str, request: PurchasePaymentRequest,
                          user: dict = Depends(require_role("admin", "accounts"))):
-    """Records a later payment against the unpaid balance of a credit / partial purchase."""
     try:
         if request.amount <= 0:
             raise HTTPException(status_code=400, detail="payment amount must be greater than zero")
@@ -6477,8 +6324,7 @@ def add_purchase_payment(customer_id: str, purchase_id: str, request: PurchasePa
 
 @app.post("/customer/add_debit/{customer_id}")
 def add_customer_debit(customer_id: str, request: CustomerReturnRequest, user: dict = Depends(require_role("admin", "accounts"))):
-    """Adds a manual Debit entry for a company (counts towards its Debit total).
-    Credit entries (formerly 'returns') are still added via /customer/add_return/{customer_id}."""
+
     try:
         if request.amount <= 0:
             raise HTTPException(status_code=400, detail="debit amount must be greater than zero")
@@ -6587,14 +6433,7 @@ def service_allocated_parts(service_id: str, user: dict = Depends(require_role("
 
 @app.get("/service/available_hologram_parts")
 def available_hologram_parts(user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
-    """
-    Powers the "Update Status" -> Completed -> spare part swap form on the
-    Service page: instead of letting the technician type a free-text new
-    hologram number (which can typo/mismatch what's actually on file and
-    silently create bad inventory data), this returns every service_parts
-    entry that actually carries hologram numbers on file, grouped by part
-    name, so the UI can offer a plain pick-list instead.
-    """
+
     try:
         inv_db = inventory_manager()
         entries = inv_db.get_data(collection_name=INVENTORY_COLLECTION, query={"product_type": "service_parts"})
@@ -6739,9 +6578,7 @@ def my_allocations(user: dict = Depends(require_role("distributor", "inventory_m
 
 
 def _fulfill_demo_unit(customer_id: str, customer: dict, items: list, allocated_by: str):
-    """Resolves/creates the customer, deducts stock + serials from inventory, and records
-    the demo_unit allocation. Shared by the direct admin/accounts endpoint and by
-    /request/approve/{request_id} when a distributor's request is approved."""
+
     if not items:
         raise HTTPException(status_code=400, detail="add at least one product")
 
@@ -6792,7 +6629,7 @@ def _fulfill_demo_unit(customer_id: str, customer: dict, items: list, allocated_
 
 
 def _user_snapshot(username: str) -> dict:
-    """Snapshot of a registered system user, stored on allocations as `sales_person`."""
+
     acc = mongodbclient().get_data(collection_name=ACCOUNTS_COLLECTION, query={"username": username})
     if not acc:
         raise HTTPException(status_code=404, detail=f"user '{username}' not found")
@@ -6814,9 +6651,7 @@ def _clean_list(values):
 
 
 def _pick_part_units(inventory_db, item: dict):
-    """Deducts a spare / service part. Chosen hologram numbers are taken exactly; otherwise holograms are
-    auto-picked (oldest first) and parts stocked without holograms are taken by plain quantity.
-    Returns the hologram numbers handed out (may be empty)."""
+
     name, ptype, parent = item.get("product_name"), item.get("product_type"), item.get("parent_product_name") or None
     qty = item["quantity"]
     chosen = _clean_list(item.get("hologram_numbers"))
@@ -6831,7 +6666,7 @@ def _pick_part_units(inventory_db, item: dict):
             collection_name=INVENTORY_COLLECTION, product_name=name, product_type=ptype, quantity=min(have, qty),
             parent_product_name=parent, collect=[])
     rest = qty - len(taken)
-    if rest > 0:   # lots that carry no hologram numbers: plain quantity
+    if rest > 0:   
         inventory_db.consume_quantity(
             collection_name=INVENTORY_COLLECTION, product_name=name, product_type=ptype, quantity=rest,
             parent_product_name=parent, collect=[])
@@ -6839,10 +6674,7 @@ def _pick_part_units(inventory_db, item: dict):
 
 
 def _fulfill_demo_request(items: list, requester: str, remarks: str, request_id: str, customer: dict = None):
-    """Approved demo request / direct assignment: deduct stock and allocate straight to the requesting user.
-    Products & accessories are tracked by serial number, spare / service parts by hologram number; either can
-    be auto-picked or chosen by the caller. Damaged stock can never be allotted.
-    No customer/company details at this stage. One allocation document per unit."""
+
     if not items:
         raise HTTPException(status_code=400, detail="add at least one product")
     snapshot = _user_snapshot(requester)
@@ -6851,9 +6683,8 @@ def _fulfill_demo_request(items: list, requester: str, remarks: str, request_id:
     if any((i.get("product_type") or "") == "damaged" for i in items):
         raise HTTPException(status_code=400, detail="damaged stock cannot be allotted as a demo unit")
 
-    # ---- check EVERYTHING before deducting anything ----
-    need = {}          # product / accessory lines with no serial chosen -> auto-picked
-    part_need = {}     # part lines with no hologram chosen -> auto-picked
+    need = {}          
+    part_need = {}     
     seen_units = set()
     for item in items:
         qty = item["quantity"]
@@ -6904,7 +6735,6 @@ def _fulfill_demo_request(items: list, requester: str, remarks: str, request_id:
             variant_note = f" (model {model_no})" if model_no else ""
             raise HTTPException(status_code=400, detail=_stock_short_detail(name or pid, sellable, skipped, variant_note))
 
-    # ---- deduct + record ----
     ids = []
     deducted = []
     try:
@@ -6938,8 +6768,6 @@ def _fulfill_demo_request(items: list, requester: str, remarks: str, request_id:
                 alloc.add(collection_name=ALLOCATION_COLLECTION)
                 ids.append(alloc.allocation_id)
     except Exception:
-        # all-or-nothing: undo the allocations created so far and put the stock back,
-        # otherwise the request stays pending with part of its stock already gone
         for aid in ids:
             try:
                 mongodbclient().delete_data(collection_name=ALLOCATION_COLLECTION, query={"allocation_id": aid})
@@ -6955,8 +6783,6 @@ def _fulfill_demo_request(items: list, requester: str, remarks: str, request_id:
 def demo_stock_units(product_id: str = "", product_name: str = "", model_no: str = "", product_type: str = "",
                      parent_product_name: str = "",
                      user: dict = Depends(require_role("service_manager", "admin", "accounts"))):
-    """Units of one stock line that can be handed out as a demo, for the 'choose my own' picker:
-    parts (spare / service) -> hologram numbers, products / accessories -> unsold serial numbers."""
     try:
         if product_type == "damaged":
             raise HTTPException(status_code=400, detail="damaged stock cannot be allotted as a demo unit")
@@ -6981,7 +6807,6 @@ def assign_demo_unit(request: AssignDemoRequest, user: dict = Depends(require_ro
         tech = request.technician_id.strip()
         if not tech:
             raise HTTPException(status_code=400, detail="select a technician")
-        # optional company details: keep only what was filled in; a company name is needed if anything is given
         cust = {k: str(v).strip() for k, v in (request.customer or {}).items()
                 if k in ("company_name", "company_address", "gst_number", "contractor_person", "contractor_number") and v and str(v).strip()}
         if cust and not cust.get("company_name"):
@@ -7083,21 +6908,20 @@ class RequestRejectModel(BaseModel):
 
 
 class RequestApproveModel(BaseModel):
-    # only used when approving a convert_to_order request
     invoice_no: str = ""
     invoice_date: str = ""
-    payment_mode: str = ""          # same modes as a normal order (Credit / Partial / UPI ...)
+    payment_mode: str = ""         
     payment_details: dict = {}
 
 
 class ReturnRequestModel(BaseModel):
-    returned_through: str                 # courier / transport / person name etc.
-    proof: dict = {}                      # optional: {"name": str, "type": str, "data": "<data URL>"}
+    returned_through: str          
+    proof: dict = {}               
 
 
 class ConvertToOrderRequest(BaseModel):
-    customer_id: str = ""          # set when an already-registered company is picked
-    company_name: str = ""         # used only when no customer_id is given
+    customer_id: str = ""          
+    company_name: str = ""         
     company_address: str = ""
     gst_number: str = ""
     price: float
@@ -7142,7 +6966,7 @@ def _can_act_on_demo(alloc: dict, user: dict) -> bool:
 
 @app.post("/allocation/convert_to_order/{allocation_id}")
 def convert_demo_to_order(allocation_id: str, request: ConvertToOrderRequest, user: dict = Depends(require_role("distributor", "inventory_manager"))):
-    """Distributor asks to turn a dispatched demo unit into an order. Raises an approval request."""
+
     try:
         if request.price <= 0:
             raise HTTPException(status_code=400, detail="enter a valid price")
@@ -7152,7 +6976,7 @@ def convert_demo_to_order(allocation_id: str, request: ConvertToOrderRequest, us
         if not matches:
             raise HTTPException(status_code=404, detail="demo unit not found")
         alloc = matches[0]
-        # same allocation types the My Demo Units table lists (/allocation/mine)
+
         if alloc.get("allocation_type") not in ("demo_unit", "product") or not _can_act_on_demo(alloc, user):
             raise HTTPException(status_code=403, detail="this is not your demo unit")
         if not alloc.get("dispatch"):
@@ -7165,7 +6989,7 @@ def convert_demo_to_order(allocation_id: str, request: ConvertToOrderRequest, us
             raise HTTPException(status_code=400, detail="a return request is pending for this demo unit")
 
         if request.customer_id.strip():
-            # an already-registered company was picked: reuse it (no duplicate gets created on approval)
+
             rows = customer_manager().get_data(collection_name=CUSTOMER_COLLECTION,
                                                query={"customer_id": request.customer_id.strip()})
             if not rows:
@@ -7214,7 +7038,7 @@ def convert_demo_to_order(allocation_id: str, request: ConvertToOrderRequest, us
 
 @app.post("/allocation/return_request/{allocation_id}")
 def raise_demo_return_request(allocation_id: str, request: ReturnRequestModel, user: dict = Depends(require_role("distributor", "inventory_manager"))):
-    """Distributor reports a dispatched demo unit as returned; it is marked returned once approved."""
+
     try:
         through = request.returned_through.strip()
         if not through:
@@ -7223,7 +7047,7 @@ def raise_demo_return_request(allocation_id: str, request: ReturnRequestModel, u
         proof = {}
         if request.proof and request.proof.get("data"):
             data = str(request.proof.get("data"))
-            if len(data) > 2_500_000:          # ~1.8 MB file once base64-encoded
+            if len(data) > 2_500_000:         
                 raise HTTPException(status_code=400, detail="proof file is too large (max 1.5 MB)")
             if not data.startswith(("data:image/", "data:application/pdf")):
                 raise HTTPException(status_code=400, detail="proof must be an image or a PDF")
@@ -7283,14 +7107,10 @@ def _request_lock(request_id: str):
 
 def _convert_demo_to_order(alloc: dict, details: dict, raised_by: str, approver: str, invoice_no: str, invoice_date: str,
                            payment_mode: str = "", payment_details: dict = None, request_id: str = ""):
-    """Moves an approved demo unit into Orders: same products/serials/company/price, dispatch info
-    carried over (with the entered invoice details), and the allocation entry is removed.
-    Stock is NOT touched — the units were already deducted when the demo was allotted.
-    The order gets a real payment mode (Credit / Partial / UPI ...) chosen at conversion time."""
+
     already = (alloc.get("converted_to_order") or {}).get("order_id")
     if already:
         return already
-    # validate the payment first so a bad choice never leaves a half-created company behind
     conv_items = [{"price": details.get("price", 0), "tax_rate": details.get("tax_rate", 0), "quantity": i.get("quantity", 1)}
                   for i in alloc.get("items", [])]
     payment_details = _validate_order_payment(payment_mode, payment_details, _order_grand_total(conv_items))
@@ -7298,7 +7118,6 @@ def _convert_demo_to_order(alloc: dict, details: dict, raised_by: str, approver:
     cust = dict(details.get("customer") or {})
     existing = []
     if cust.get("customer_id"):
-        # an already-registered company was picked: reuse it instead of creating a duplicate
         existing = customer_manager().get_data(collection_name=CUSTOMER_COLLECTION, query={"customer_id": cust["customer_id"]})
     if existing:
         customer_snapshot = {k: v for k, v in existing[0].items() if k != "_id"}
@@ -7343,8 +7162,6 @@ def _convert_demo_to_order(alloc: dict, details: dict, raised_by: str, approver:
     logging.info(f"demo allocation {alloc.get('allocation_id')} converted to order {order.order_id}")
     return order.order_id
 
-
-# ---- order attachments (P.O., etc.) — files live on disk, metadata on the request/order ----
 ORDER_ATTACH_DIR = os.path.join(BASE_DIR, "order_attachments")
 ORDER_ATTACH_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".xls", ".csv", ".doc", ".docx"}
 ORDER_ATTACH_MAX_FILES = 5
@@ -7518,7 +7335,6 @@ def _enrich_spare_requests(dataset):
 def all_requests(user: dict = Depends(require_role("admin", "accounts", "service_manager"))):
     try:
         db = request_manager()
-        # return-proof files are base64 blobs — fetched on demand via /request/{id}/proof
         dataset = _enrich_spare_requests(db.get_data(collection_name=REQUESTS_COLLECTION, query={}, projection={"details.proof.data": 0}))
         return {"message": "requests", "dataset": dataset}
     except Exception as e:
@@ -7569,7 +7385,7 @@ def _approve_request_locked(request_id: str, body, user: dict):
 
         if req["request_type"] == "demo_unit":
             details = req["details"]
-            if details.get("customer") or details.get("customer_id"):   # legacy requests raised with customer details
+            if details.get("customer") or details.get("customer_id"):   
                 allocation_id = _fulfill_demo_unit(
                     customer_id=details.get("customer_id", ""),
                     customer=details.get("customer", {}),
@@ -7588,7 +7404,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
         if req["request_type"] == "return_demo":
             details = req["details"]
             aid = details.get("allocation_id")
-            # same logic as a manual return: marks returned + puts the unit back into stock
             return_allocation(aid, user)
             allocation_manager().update_data(
                 collection_name=ALLOCATION_COLLECTION, query={"allocation_id": aid},
@@ -7636,7 +7451,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
             if extra_vals:
                 order_manager().update(collection_name=ORDERS_COLLECTION, query={"order_id": order_id},
                                        update_values=extra_vals)
-            # carry the P.O./attachments over to the order (files stay under the request id)
             if details.get("attachments"):
                 order_manager().update(collection_name=ORDERS_COLLECTION, query={"order_id": order_id},
                                        update_values={"attachments": [dict(a, request_id=request_id) for a in details["attachments"]]})
@@ -7644,9 +7458,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
                            status="approved", resolved_by=user["username"])
             return {"message": "request approved and order created", "order_id": order_id}
 
-        # service: technician/distributor asked for a new service ticket to be
-        # opened — approving creates the real service record and assigns it
-        # back to whoever raised the request.
         if req["request_type"] == "service":
             details = req["details"]
             service = service_detail(product_id=details.get("product_id"), serial_no=details.get("serial_no"))
@@ -7681,8 +7492,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
                     service_id=details.get("target_id", ""), link="/pages/technician.html?tab=requests")
             return {"message": "reschedule approved"}
 
-        # media_review: approving means admin/accounts confirmed they downloaded the
-        # video — it's cleared from the database afterwards to free up storage.
         if req["request_type"] == "media_review":
             service_id = req["details"].get("service_id")
             if service_id:
@@ -7693,7 +7502,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
                            status="approved", resolved_by=user["username"])
             return {"message": "video download confirmed and removed from the database"}
 
-        # status_update: technician-raised status change, applied only on admin/accounts approval
         if req["request_type"] == "status_update":
             details = req["details"]
             svc_db = service_detail(product_id="", serial_no="")
@@ -7712,9 +7520,6 @@ def _approve_request_locked(request_id: str, body, user: dict):
                            status="approved", resolved_by=user["username"])
             return {"message": "request approved and service status updated", "service_id": details.get("service_id")}
 
-        # spare_part requests: the service manager picks the hologram number(s) on the Allocated
-        # page, which opens with this service and the requested part(s) already added. The request
-        # stays pending until that allocation is made (create_allocation closes it).
         if req["request_type"] == "spare_part":
             details = req["details"] or {}
             parts = details.get("parts") or []
@@ -7884,9 +7689,6 @@ def create_allocation(request: CreateAllocationRequest, user: dict = Depends(req
             sales_person_snapshot = _user_snapshot(request.allocated_to)
 
         inventory_db = inventory_manager()
-        # keyed by (product_id, model_no): two variants sharing the same
-        # product_id (e.g. black vs grey) must be checked/allocated against
-        # their own lot, not each other's stock — same fix as order fulfillment
         for item in request.items:
             available = inventory_db.get_available_quantity(INVENTORY_COLLECTION, item.product_id, model_no=item.model_no or None,
                                                              product_name=item.product_name or None, product_type=item.product_type or None)
@@ -7936,7 +7738,6 @@ def create_allocation(request: CreateAllocationRequest, user: dict = Depends(req
             if not existing_service:
                 raise HTTPException(status_code=404, detail="selected service not found")
 
-            # take the chosen item out of inventory (only when the caller said which one)
             sp = request.spare_part
             holograms = [h.strip() for h in sp.hologram_numbers if h and h.strip()]
             try:
@@ -7973,7 +7774,6 @@ def create_allocation(request: CreateAllocationRequest, user: dict = Depends(req
             spare_allocation.add(collection_name=ALLOCATION_COLLECTION)
             created_allocation_ids.append(spare_allocation.allocation_id)
 
-            # fulfilling a technician's spare part request: close it once every requested part is issued
             rid = (request.spare_part.request_id or "").strip()
             if rid:
                 try:
@@ -8006,7 +7806,7 @@ def create_allocation(request: CreateAllocationRequest, user: dict = Depends(req
 
 
 def _normalize_return_item(item):
-    """Tolerant view of an allocation item (MCP / older records may miss quantity, model_no etc.)."""
+
     serials = [str(x).strip() for x in (item.get("serial_numbers") or []) if x and str(x).strip()]
     try:
         qty = int(item.get("quantity") or 0)
@@ -8024,7 +7824,7 @@ def _normalize_return_item(item):
 
 
 def _restock_one_item(inv_db, it):
-    """Same product_id + name + model -> merged into that lot, else a new lot is created. Never gives up silently."""
+
     if it.get("product_type") in _HOLOGRAM_PART_TYPES:
         _restock_part_item(it["product_name"], it["product_type"], it.get("parent_product_name"),
                            it["quantity"], it.get("hologram_numbers"))
@@ -8044,7 +7844,7 @@ def _restock_one_item(inv_db, it):
         except Exception as e:
             last_err = e
             logging.error(f"restock attempt failed for {it['product_name']}: {e}")
-    # last resort: force a fresh inventory entry so the returned stock is never lost
+
     inventory_manager(
         product_name=it["product_name"],
         product_id=it["product_id"] or f"RET-{uuid.uuid4().hex[:8].upper()}",
@@ -8061,12 +7861,6 @@ def _restock_one_item(inv_db, it):
 
 @app.post("/allocation/return/{allocation_id}")
 def return_allocation(allocation_id: str, user: dict = Depends(require_role("admin", "accounts", "distributor", "service_manager"))):
-    """
-    Inventory is updated FIRST, the allocation is marked returned only after that
-    succeeds. So a return can never end up "returned but not in inventory" — if
-    anything fails the allocation stays pending and the request can simply be
-    retried (per-item progress is saved, so nothing is added twice).
-    """
     try:
         db = allocation_manager()
         matches = db.get_data(collection_name=ALLOCATION_COLLECTION, query={"allocation_id": allocation_id})
@@ -8085,7 +7879,6 @@ def return_allocation(allocation_id: str, user: dict = Depends(require_role("adm
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         if is_spare:
-            # spare parts were consumed by the service; only a damaged return goes back (as damaged stock)
             
             sp = allocation.get("spare_part", {}) or {}
             part_name = sp.get("part_name", "")
@@ -8117,7 +7910,6 @@ def return_allocation(allocation_id: str, user: dict = Depends(require_role("adm
                 else:
                     _restock_one_item(inv_db, it)
                 done.add(idx)
-                # save progress so a retry never double-adds items that already went in
                 db.update_data(collection_name=ALLOCATION_COLLECTION, query={"allocation_id": allocation_id},
                                update_values={"restocked_item_idx": sorted(done)})
 
@@ -8152,10 +7944,7 @@ class EditAllocationRequest(BaseModel):
 
 @app.post("/allocation/edit/{allocation_id}")
 def edit_allocation(allocation_id: str, request: EditAllocationRequest, user: dict = Depends(require_role("admin", "accounts"))):
-    """
-    Edit an allocation. Changing a serial number swaps stock: the new serial is deducted
-    from inventory, the old (auto-picked) serial goes back into inventory.
-    """
+
     try:
         db = allocation_manager()
         found = db.get_data(collection_name=ALLOCATION_COLLECTION, query={"allocation_id": allocation_id})
@@ -8195,19 +7984,17 @@ def edit_allocation(allocation_id: str, request: EditAllocationRequest, user: di
                 missing = [x for x in added if x not in available]
                 if missing:
                     raise HTTPException(status_code=400, detail=f"serial number(s) not available in inventory: {', '.join(missing)}")
-
-                # 1) take the new serial(s) out of inventory
+                
                 inv_db.allocate_specific_serials(INVENTORY_COLLECTION, it["product_id"], added, model_no=model,
                                                  product_name=(items[0].get("product_name") or None))
                 try:
-                    # 2) put the old serial(s) back (units that never had a serial go back by quantity)
+                   
                     if removed:
                         _restock_one_item(inv_db, {**it, "quantity": len(removed), "serial_numbers": removed})
                     extra = len(added) - len(removed)
                     if extra > 0:
                         _restock_one_item(inv_db, {**it, "quantity": extra, "serial_numbers": []})
                 except Exception:
-                    # could not give the old stock back -> undo the new reservation so nothing is lost
                     _restock_one_item(inv_db, {**it, "quantity": len(added), "serial_numbers": added})
                     raise
 
@@ -8231,7 +8018,7 @@ def edit_allocation(allocation_id: str, request: EditAllocationRequest, user: di
 
 
 class AdminConvertRequest(BaseModel):
-    customer_id: str = ""          # set when an existing company was picked (no new company is created)
+    customer_id: str = ""          
     company_name: str = ""
     company_address: str = ""
     gst_number: str = ""
@@ -8480,12 +8267,7 @@ def message_thread(other: str, user: dict = Depends(get_current_user)):
 WORK_COLLECTION = params.get("work_collection_name", "work_assignments")
 WORK_STATUSES = {"open": "Open", "in_progress": "In Progress", "done": "Done"}
 WORK_PRIORITIES = {"low", "normal", "high", "urgent"}
-
-# Only these two usernames may assign / manage work (whatever their role is, even admin).
-# Everybody else can only receive work, reply and update its status.
 WORK_MANAGERS = {"prashant", "arun"}
-# an unfinished work pops up again on the assignee's screen after this many hours,
-# and keeps coming back every time this many hours pass, until it is marked Done
 WORK_REMIND_HOURS = 24
 
 
@@ -8508,7 +8290,7 @@ def _work_parse_time(value):
 
 
 def _work_popup_due(work, now) -> bool:
-    """True when the assignee must be shown this work's window right now."""
+   
     if work.get("status") == "done":
         return False
     if work.get("popup_pending"):
@@ -8636,7 +8418,6 @@ def work_popup(user: dict = Depends(get_current_user)):
         due = []
         for w in dataset:
             if _work_popup_due(w, now):
-                # "reminder" = this window was already shown before and the work is still not done
                 w["popup_kind"] = "reminder" if w.get("last_popup_at") and not w.get("popup_pending") else "new"
                 due.append(w)
         due.sort(key=lambda w: w.get("updated_at") or w.get("created_at") or "")
@@ -8750,7 +8531,7 @@ def work_status(work_id: str, request: WorkStatusRequest, user: dict = Depends(g
         })
         update = {"status": request.status, "replies": replies, "updated_at": now}
         if work.get("status") == "done" and request.status != "done":
-            update["last_popup_at"] = now      # reopened: the 24 hour reminder clock starts again
+            update["last_popup_at"] = now      
         if _is_work_manager(user):
             update["assignee_unread"] = True
         else:

@@ -1,7 +1,17 @@
 (function () { if (typeof A4Print === 'undefined' && !document.getElementById('a4printjs')) { const s = document.createElement('script'); s.id = 'a4printjs'; s.src = 'print_a4.js'; document.head.appendChild(s); } })();
 const a4Intercept = (head, rows, name) => typeof A4Print !== 'undefined' && A4Print.intercept(head, rows, name);
 const spState = { rows: [], filter: 'all', search: '', page: 1, distributors: [], technicians: [], companies: [], orders: [], demos: [], path: { model: null, part: null, date: null } };
-const SP_PAGE_SIZE = 20;
+const SP_PAGE_SIZES = [10, 20, 50, 100, 0]; // 0 = All
+const SP_PAGE_KEY = 'spPageSize';
+
+function spSavedPageSize() {
+  try {
+    const raw = localStorage.getItem(SP_PAGE_KEY);
+    if (raw !== null && SP_PAGE_SIZES.includes(Number(raw))) return Number(raw);
+  } catch (e) { /* storage blocked */ }
+  return 20;
+}
+spState.pageSize = spSavedPageSize();
 const SP_TYPES = ['service_parts', 'accessories'];
 const SP_PAY_MODES = ['Cash', 'UPI', 'NetBanking', 'Cheque', 'DemandDraft', 'Credit', 'Partial'];
 
@@ -23,6 +33,14 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function wireControls() {
+  const sizeSelect = document.getElementById('spPageSize');
+  sizeSelect.value = String(spState.pageSize);
+  sizeSelect.addEventListener('change', () => {
+    spState.pageSize = Number(sizeSelect.value);
+    spState.page = 1;
+    try { localStorage.setItem(SP_PAGE_KEY, sizeSelect.value); } catch (e) { /* storage blocked */ }
+    renderTable();
+  });
   document.getElementById('spSearch').addEventListener('input', e => {
     spState.search = e.target.value.trim().toLowerCase();
     spState.page = 1;
@@ -203,13 +221,17 @@ function renderTable() {
   if (!partRows) path.date = null;
 
   document.getElementById('viewInfo').textContent = `${spCount(models.length, 'model')} shown`;
+  document.getElementById('spPageSizeBox').hidden = !!modelRows;
   let html = '';
   let totalPages = 1;
 
   if (!modelRows) {
-    totalPages = Math.max(1, Math.ceil(models.length / SP_PAGE_SIZE));
+    const size = spState.pageSize || models.length || 1;
+    totalPages = Math.max(1, Math.ceil(models.length / size));
     spState.page = Math.min(Math.max(1, spState.page), totalPages);
-    const page = models.slice((spState.page - 1) * SP_PAGE_SIZE, spState.page * SP_PAGE_SIZE);
+    const start = (spState.page - 1) * size;
+    const page = models.slice(start, start + size);
+    if (page.length) document.getElementById('viewInfo').textContent = `Showing ${start + 1}–${start + page.length} of ${spCount(models.length, 'model')}`;
     html = spStep(1, 'Select a model number', page.length ? spOptions(page.map(([k, l]) => {
       const names = [...new Set(l.map(p => spKey(p.parent_product_name)).filter(n => n && n !== k))];
       return [k, spEsc(k), `${names.length ? spEsc(names.join(', ')) + ', ' : ''}${spCount(spGroup(l, spPartOf).length, 'part')}`, spSum(l)];
